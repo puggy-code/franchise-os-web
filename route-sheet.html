@@ -62,7 +62,7 @@
 <script>
 const STR = {
   en: {
-    title: 'Route sheet', access: 'Access instructions', entry: 'Entry method', gate: 'Gate code',
+    title: 'Route sheet', codesOn: 'Door, gate and alarm codes show here on the day of the visit:', access: 'Access instructions', entry: 'Entry method', gate: 'Gate code',
     alarm: 'Alarm code', alarmNotes: 'Alarm notes', key: 'Key location', parking: 'Parking', pets: 'Pets',
     accessNotes: 'Access notes', doTitle: 'Do', dontTitle: "Don't", other: 'Other information', none: 'None on file',
     footer: 'If you’re happy with our work, a Google review really helps our small business.',
@@ -71,7 +71,7 @@ const STR = {
     home: 'Home', homeFrom: 'last visit', cond: { kept: 'Kept up', while: 'It has been a while', dirty: 'Really dirty' },
   },
   es: {
-    title: 'Hoja de ruta', access: 'Instrucciones de acceso', entry: 'Método de entrada', gate: 'Código de la reja',
+    title: 'Hoja de ruta', codesOn: 'Los códigos de puerta, reja y alarma aparecen aquí el día de la visita:', access: 'Instrucciones de acceso', entry: 'Método de entrada', gate: 'Código de la reja',
     alarm: 'Código de alarma', alarmNotes: 'Notas de alarma', key: 'Ubicación de la llave', parking: 'Estacionamiento', pets: 'Mascotas',
     accessNotes: 'Notas de acceso', doTitle: 'Hacer', dontTitle: 'No hacer', other: 'Otra información', none: 'Ninguno registrado',
     footer: 'Si está satisfecho con nuestro trabajo, una reseña en Google realmente ayuda a nuestro pequeño negocio.',
@@ -127,6 +127,8 @@ async function main() {
     field(t.pets, data.customer.pets),
     field(t.accessNotes, data.customer.access_notes),
   ].join('');
+  // Codes only on the visit day (Jack 2026-11-28): any other day the function sends none and says which date.
+  const codesNote = data.codes_on ? `<p class="meta"><strong>${esc(t.codesOn)}</strong> ${esc(data.codes_on)}</p>` : '';
 
   app.innerHTML = `
     <header>
@@ -141,6 +143,7 @@ async function main() {
     ${homeLine(data.job.home_condition)}
     <section>
       <h2>${t.access}</h2>
+      ${codesNote}
       ${accessRows || `<p class="empty">${t.none}</p>`}
     </section>
     <section class="do">
