@@ -280,6 +280,7 @@
       <button class="tab" data-tab="emilytexts" role="tab" id="tab-emilytexts" hidden>Emily texts</button>
       <button class="tab" data-tab="ideas" role="tab">Ideas &amp; workflows<span class="n" id="n-ideas"></span></button>
       <button class="tab" data-tab="hub" role="tab">Review Hub<span class="n" id="n-hub"></span></button>
+      <button class="tab" data-tab="controls" role="tab" id="tab-controls" hidden>Control board</button>
       <button class="tab" data-tab="backoffice" role="tab" id="tab-backoffice" hidden>Back office</button>
       <button class="tab" data-tab="log" role="tab">Log</button>
     </div>
@@ -291,6 +292,7 @@
     <section data-pane="emilytexts" hidden></section>
     <section data-pane="ideas" hidden></section>
     <section data-pane="hub" class="stackp" hidden></section>
+    <section data-pane="controls" hidden></section>
     <section data-pane="backoffice" hidden></section>
     <section data-pane="log" hidden></section>
   </main>
@@ -301,6 +303,7 @@
 <!-- Emily texts (Jack 2026-11-25): the owner's editor for Emily's text sequences. Owner only; sends stay OFF (emily_sequence_sends_on = 0). -->
 <script src="emily-texts.js"></script>
 <script src="back-office-tab.js"></script>
+<script src="control-board-tab.js"></script>
 <script>
   // Rules check (Jack 2026-11-22 #1075): before a texting, calling, email, ad or mail channel goes ON, show its legal and opt-out checks.
   var CHANNEL_RULES = (function () { try { return JSON.parse(document.getElementById("channel-rules").textContent); } catch (e) { return { kinds: {}, rules: {}, labels: {} }; } })();
@@ -458,6 +461,7 @@
       return api.me(s.user.id).then(function (me) {
         if (!me || (me.role !== "hq_admin" && me.role !== "manager")) { $("signin-wrap").hidden = false; fail("This page is for the owner and managers."); return api.signOut(); }
         S.me = me; S.canEdit = me.role === "hq_admin";
+        $("tab-controls").hidden = !window.ControlBoardTab; // owner + managers (switches owner only); Jack 2026-11-28
         $("tab-backoffice").hidden = !window.BackOfficeTab; // owner + managers; hidden until back-office-tab.js is published next to this page (Jack 2026-11-26)
         $("tab-emilytexts").hidden = !S.canEdit || !window.EmilyTexts; // owner only; hidden until emily-texts.js is published next to this page
         $("signin-wrap").hidden = true; $("app").hidden = false; $("demo-note").hidden = !DEMO;
@@ -563,6 +567,7 @@
     else if (S.tab === "emilytexts" && window.EmilyTexts) window.EmilyTexts.render(pane, { sb: api.sb, demo: DEMO, canEdit: S.canEdit });
     else if (S.tab === "ideas") renderIdeas(pane);
     else if (S.tab === "hub") renderHub(pane);
+    else if (S.tab === "controls" && window.ControlBoardTab) window.ControlBoardTab.render(pane, { sb: api.sb, demo: DEMO, canEdit: S.canEdit });
     else if (S.tab === "backoffice" && window.BackOfficeTab) window.BackOfficeTab.render(pane, { sb: api.sb, demo: DEMO, canEdit: S.canEdit });
     else if (S.tab === "log") renderLog(pane);
   }
