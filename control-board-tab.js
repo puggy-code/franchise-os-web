@@ -13,7 +13,10 @@
                 needs_work: ["Needs work", "#fde9dc", "#a2470d"], unbuilt: ["Unbuilt", "#FFED00", "#10151E"] };
   var SOURCE = { card: "Owner card", switch: "Switch", channel: "Channel", fos_function: "App function", web_page: "Web page", mac_agent: "Mac agent", queue: "Queue item" };
   var CUTOVER_KEYS = { test_mode: 1, charges_frozen: 1, lockout_customer_texts: 1 };
-  var S = { rows: [], q: "", ready: "notready", area: "all", source: "all", busy: {} };
+  var S = { rows: [], q: "", ready: "notready", area: "all", source: "all", busy: {}, open: {}, levers: null, leversErr: "", cc: {} };
+  // Levers (2490, 2026-11-29): a channel row opens to its level, weekly budget and every other way it moves (app switches, Mac switches,
+  // app screens, outside sites) from channel_levers_board(). Owner flips through set_channel / set_channel_lever (logged); managers read.
+  var LKIND = { org_switch: "App switch", mac_switch: "Mac switch", app: "App screen", outside: "Outside site" };
 
   function esc(s) { return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); }
   function isOn(r) { return r.state === "on" || r.state === "approved" || r.state === "live"; }
@@ -51,6 +54,10 @@
       '<div class="cb-row">' + chip("All areas", "all", S.area, "area") + AREAS.map(function (a) { return chip(AREA_NAME[a], a, S.area, "area"); }).join("") + "</div>",
       '<div class="cb-row">' + chip("All kinds", "all", S.source, "source") + Object.keys(SOURCE).map(function (k) { return chip(SOURCE[k], k, S.source, "source"); }).join("") + "</div>"];
     var shown = 0;
+    if ((S.area === "all" || S.area === "marketing") && S.levers) {
+      var all = S.levers.filter(function (l) { return l.channel_key === "_all"; });
+      if (all.length) h.push('<details class="cb-area"><summary>Moves every marketing channel at once <span class="cb-n">' + all.length + "</span></summary>" + leverList(all, opts) + "</details>");
+    }
     AREAS.forEach(function (a) {
       var rows = list.filter(function (r) { return r.area === a; });
       if (!rows.length) return;
@@ -60,11 +67,13 @@
       rows.slice(0, S.q ? 400 : 250).forEach(function (r) {
         shown++;
         var rd = READY[r.readiness] || ["", "#eee", "#333"];
-        h.push("<tr><td><b>" + esc(r.name) + '</b> <span class="cb-src">' + esc(SOURCE[r.source] || r.source) + (r.ref ? " · " + esc(r.ref) : "") + "</span>" +
+        var isCh = r.kind === "channel", opn = isCh && S.open[r.key];
+        h.push("<tr><td>" + (isCh ? '<button class="cb-lv" data-open="' + esc(r.key) + '" aria-expanded="' + !!opn + '">' + (opn ? "Hide levers" : "Levers") + "</button> " : "") + "<b>" + esc(r.name) + '</b> <span class="cb-src">' + esc(SOURCE[r.source] || r.source) + (r.ref ? " · " + esc(r.ref) : "") + "</span>" +
           (r.what ? '<div class="cb-what">' + esc(String(r.what).slice(0, 260)) + "</div>" : "") + "</td>" +
           '<td><span class="cb-pill" style="background:' + rd[1] + ";color:" + rd[2] + '">' + esc(rd[0]) + "</span>" +
           (r.readiness_note && r.readiness !== "shipped" ? '<div class="cb-what">' + esc(r.readiness_note) + "</div>" : "") + "</td>" +
           "<td>" + stateCell(r, opts.canEdit) + "</td></tr>");
+        if (opn) h.push('<tr class="cb-lvrow"><td colspan="3">' + leverPanel(r.key, opts) + "</td></tr>");
       });
       if (rows.length > (S.q ? 400 : 250)) h.push('<tr><td colspan="3" class="cb-what">' + (rows.length - (S.q ? 400 : 250)) + " more: search to narrow, or download the CSV.</td></tr>");
       h.push("</tbody></table></details>");
@@ -79,6 +88,69 @@
     pane.querySelectorAll("[data-source]").forEach(function (b) { b.onclick = function () { S.source = b.getAttribute("data-source"); render(pane, opts); }; });
     pane.querySelector("#cb-dl").onclick = function () { download(list); };
     pane.querySelectorAll(".cb-sw input").forEach(function (inp) { inp.onchange = function () { flip(pane, opts, inp); }; });
+    pane.querySelectorAll("[data-open]").forEach(function (b) { b.onclick = function () { var k = b.getAttribute("data-open"); S.open[k] = !S.open[k]; loadLevers(pane, opts); render(pane, opts); }; });
+    pane.querySelectorAll("[data-lever]").forEach(function (b) { b.onclick = function () { moveLever(pane, opts, b); }; });
+    pane.querySelectorAll("[data-dial]").forEach(function (b) { b.onclick = function () { saveDial(pane, opts, b.getAttribute("data-dial")); }; });
+  }
+
+  function money(c) { return "$" + Math.round((c || 0) / 100).toLocaleString("en-US"); }
+  function leverList(list, opts) {
+    if (!list.length) return '<p class="cb-what">No other levers: the switch, level and budget are all there is.</p>';
+    return '<ul class="cb-lvl">' + list.map(function (l) {
+      var st = l.state ? '<span class="cb-lst ' + (l.state === "on" ? "on" : "") + '">' + esc(l.state === "queued" ? "Waiting for the Mac" : l.state === "on" ? "On" : "Off") + "</span>" : "";
+      var btn = l.settable && opts.canEdit && l.state !== "queued"
+        ? '<button class="cb-lb" data-lever="' + esc(l.channel_key + "|" + l.lever_key) + '" data-on="' + (l.state === "on" ? "0" : "1") + '">' + (l.state === "on" ? "Turn off" : "Turn on") + "</button>"
+        : (!l.settable ? '<span class="cb-what">' + esc(l.where_to ? "Change it in " + l.where_to.replace(/^app: /, "the app: ") : "Change it where it lives") + "</span>" : "");
+      return '<li><div><b>' + esc(l.label) + '</b> <span class="cb-src">' + esc(LKIND[l.kind] || l.kind) + "</span> " + st +
+        (l.moves ? '<div class="cb-what">' + esc(l.moves) + "</div>" : "") + "</div><div>" + btn + "</div></li>";
+    }).join("") + "</ul>";
+  }
+  function leverPanel(key, opts) {
+    var c = S.cc[key], h = [];
+    if (c) {
+      var dis = opts.canEdit ? "" : " disabled";
+      h.push('<div class="cb-dialrow"><label>Level <input type="range" min="0" max="100" step="5" value="' + (c.level || 0) + '" id="lv-' + esc(key) + '"' + dis +
+        ' oninput="this.nextElementSibling.textContent=this.value"><b>' + (c.level || 0) + "</b></label>" +
+        '<label>Weekly budget $<input type="number" min="0" max="20000" step="25" value="' + Math.round((c.weekly_budget_cents || 0) / 100) + '" id="bd-' + esc(key) + '"' + dis + "></label>" +
+        (opts.canEdit ? '<button class="cb-lb" data-dial="' + esc(key) + '">Save level + budget</button>' : "") +
+        '<span class="cb-what">The switch stays as it is: a level or a budget never turns a channel on. Spending, texting or calling still waits for your tap in the Approve inbox.</span></div>');
+    }
+    if (S.leversErr) h.push('<p class="cb-what">Levers show once migration 2490 is applied (' + esc(S.leversErr) + ").</p>");
+    else if (!S.levers) h.push('<p class="cb-what">Loading levers…</p>');
+    else h.push(leverList(S.levers.filter(function (l) { return l.channel_key === key; }), opts));
+    return h.join("");
+  }
+  function loadLevers(pane, opts) {
+    if (S.levers || S.leversErr || S.lvLoading) return;
+    S.lvLoading = true;
+    if (opts.demo) { S.levers = DEMO_LEVERS; S.cc = DEMO_CC; S.lvLoading = false; return; }
+    Promise.all([opts.sb.rpc("channel_levers_board"), opts.sb.from("channel_control").select("key, enabled, level, weekly_budget_cents")]).then(function (res) {
+      S.lvLoading = false;
+      if (res[1].data) res[1].data.forEach(function (c) { S.cc[c.key] = c; });
+      if (res[0].error) S.leversErr = res[0].error.message; else S.levers = res[0].data || [];
+      render(pane, opts);
+    });
+  }
+  function moveLever(pane, opts, b) {
+    var parts = b.getAttribute("data-lever").split("|"), on = b.getAttribute("data-on") === "1";
+    var l = S.levers.filter(function (x) { return x.channel_key === parts[0] && x.lever_key === parts[1]; })[0];
+    if (!l || !window.confirm("Turn " + (on ? "ON" : "OFF") + " \"" + l.label + "\"?\n\n" + (l.moves || "") + (l.kind === "mac_switch" ? "\n\nThe Mac makes the change the next time it checks in." : ""))) return;
+    if (opts.demo) { S.levers.forEach(function (x) { if (x.lever_key === l.lever_key) x.state = l.kind === "mac_switch" ? "queued" : on ? "on" : "off"; }); render(pane, opts); return; }
+    b.disabled = true;
+    opts.sb.rpc("set_channel_lever", { p_channel: l.channel_key, p_lever: l.lever_key, p_on: on }).then(function (res) {
+      if (res.error) { window.alert("Could not change it: " + res.error.message); b.disabled = false; return; }
+      S.levers.forEach(function (x) { if (x.lever_key === l.lever_key && x.kind === l.kind) x.state = res.data; });
+      render(pane, opts);
+    });
+  }
+  function saveDial(pane, opts, key) {
+    var lv = Number(document.getElementById("lv-" + key).value), bd = Math.max(0, Math.min(20000, Math.round(Number(document.getElementById("bd-" + key).value) || 0)));
+    if (!window.confirm("Set this channel to level " + lv + " and " + money(bd * 100) + " a week?\n\nIts on/off switch does not change.")) return;
+    if (opts.demo) { S.cc[key].level = lv; S.cc[key].weekly_budget_cents = bd * 100; render(pane, opts); return; }
+    opts.sb.rpc("set_channel", { p_key: key, p_enabled: null, p_level: lv, p_weekly_budget_cents: bd * 100 }).then(function (res) {
+      if (res.error) { window.alert("Could not save it: " + res.error.message); return; }
+      S.cc[key] = res.data; render(pane, opts);
+    });
   }
 
   function flip(pane, opts, inp) {
@@ -129,14 +201,28 @@
       ".cb-track{width:38px;height:22px;border-radius:999px;background:#c9ced8;position:relative;transition:background .15s;flex:none}" +
       ".cb-track:after{content:'';position:absolute;top:3px;left:3px;width:16px;height:16px;border-radius:50%;background:#fff;transition:left .15s}" +
       ".cb-sw input:checked+.cb-track{background:#004AAD}.cb-sw input:checked+.cb-track:after{left:19px}.cb-sw input:focus-visible+.cb-track{outline:2px solid #004AAD;outline-offset:2px}" +
+      ".cb-lv{padding:2px 8px;border:1px solid #d5dae2;background:#fff;border-radius:999px;font-size:12px;cursor:pointer;color:#004AAD;margin-right:4px}" +
+      ".cb-lvrow td{background:#f7f9fc}.cb-lvl{list-style:none;margin:6px 0;padding:0}.cb-lvl li{display:flex;justify-content:space-between;gap:12px;padding:7px 0;border-bottom:1px solid #eef0f4}" +
+      ".cb-lvl li:last-child{border-bottom:0}.cb-lb{padding:5px 10px;border:1px solid #004AAD;color:#004AAD;background:#fff;border-radius:8px;cursor:pointer;font-size:13px;white-space:nowrap}" +
+      ".cb-lst{font-size:12px;color:#5E6776;margin-left:4px}.cb-lst.on{color:#157347;font-weight:700}.cb-dialrow{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;padding:6px 0 10px;border-bottom:1px solid #eef0f4}" +
+      ".cb-dialrow label{display:flex;gap:6px;align-items:center;font-size:13px}.cb-dialrow input[type=number]{width:90px;padding:4px 6px;border:1px solid #d5dae2;border-radius:6px}" +
       ".cb-txt{font-size:13px}@media(max-width:700px){.cb-t td:nth-child(2),.cb-t td:nth-child(3){width:auto}.cb-head{flex-direction:column}}";
     document.head.appendChild(s);
   }
 
   var DEMO_ROWS = [
     { kind: "item", key: "points_store", area: "training", name: "Points store", what: "Staff trade earned points for rewards.", risk: "medium", state: "off", held: false, ref: "#218", source: "card", readiness: "ready", readiness_note: "Built; waits for your OK." },
+    { kind: "channel", key: "meta_ads", area: "marketing", name: "Meta ads, residential", what: "Hyper-local video ads.", risk: "medium", state: "on", held: false, ref: "", source: "channel", readiness: "needs_work", readiness_note: "On · level 40 · $150/wk · live · runs: Jack" },
     { kind: "switch", key: "test_mode", area: "texting", name: "Test mode", what: "Holds customer texts and emails.", risk: "high", state: "on", held: false, ref: "", source: "switch", readiness: "shipped", readiness_note: "" },
     { kind: "item", key: "queue:u0675", area: "marketing", name: "Postcard reply tracking", what: "", risk: "medium", state: "off", held: false, ref: "queue U0675", source: "queue", readiness: "unbuilt", readiness_note: "Open, no blocker noted" }
+  ];
+
+  var DEMO_CC = { meta_ads: { key: "meta_ads", enabled: true, level: 40, weekly_budget_cents: 15000 } };
+  var DEMO_LEVERS = [
+    { channel_key: "_all", lever_key: "marketing_level", kind: "app", label: "Marketing level: full, half or paused", moves: "Half skips every other optional touch; paused stops them.", where_to: "app: Admin > Marketing", settable: false, state: "" },
+    { channel_key: "meta_ads", lever_key: "meta_campaign_live", kind: "mac_switch", label: "Mac Meta campaign builder", moves: "Lets the Mac launch the ad sets it plans.", where_to: "Mac POS settings", settable: false, state: "" },
+    { channel_key: "meta_ads", lever_key: "paid_ads", kind: "app", label: "Each ad set on or off; budget change proposals", moves: "", where_to: "app: Admin > Paid ads", settable: false, state: "" },
+    { channel_key: "meta_ads", lever_key: "review_ask_enabled", kind: "org_switch", label: "Sample app switch", moves: "Flips an organizations switch.", where_to: "", settable: true, state: "off" }
   ];
 
   window.ControlBoardTab = {

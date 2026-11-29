@@ -1,0 +1,79 @@
+/* This week tab for Channel Control (2490, 2026-11-29: unified marketing from Jan 1, 2027).
+   What the field team, the VA and the Mac should do this week, worked out from each channel's switch, level (dial) and weekly budget
+   in channel_control, read through field_marketing_week() (owner + managers). Nothing here sends, spends or assigns: field agents are
+   1099 and work is OFFERED, never assigned (the wording below says "offer"). Change a dial in the Marketing tab; this list follows it.
+   Print = a one-page sheet for the Monday huddle. */
+(function () {
+  var RUNNER = { field_agent: "Field agents (offered)", va: "VA", mac: "Mac automation", jack: "Jack", manager: "Manager", crew: "Crews at their cleans", emily: "Emily" };
+  var ORDER = ["field_agent", "crew", "va", "manager", "mac", "emily", "jack"];
+  var S = { rows: null, err: "", week: null };
+
+  function esc(s) { return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); }
+  function money(c) { return "$" + Math.round((c || 0) / 100).toLocaleString("en-US"); }
+
+  function render(pane, opts) {
+    if (S.err) { pane.innerHTML = '<p class="fw-sub">Could not load this week\'s plan: ' + esc(S.err) + "</p>"; return; }
+    if (!S.rows) { pane.innerHTML = '<p class="fw-sub">Working out this week\'s plan…</p>'; return; }
+    var on = S.rows.filter(function (r) { return r.enabled && r.level > 0; });
+    var budget = on.reduce(function (a, r) { return a + (r.weekly_budget_cents || 0); }, 0);
+    var spent = on.reduce(function (a, r) { return a + (r.spent7_cents || 0); }, 0);
+    var h = ['<div class="fw"><div class="fw-head"><div><h2>This week' + (S.week ? " · week of " + esc(S.week) : "") + "</h2>",
+      '<p class="fw-sub">' + on.length + " channels on. Budget " + money(budget) + " a week, " + money(spent) + " spent in the last 7 days. " +
+      "Turn a dial up or down in the Marketing tab and this list follows. Field work is offered to agents, never assigned.</p></div>",
+      '<button class="fw-print" id="fw-print">Print the week</button></div>'];
+    if (!on.length) h.push('<p class="fw-sub">No channel is on with a level above 0, so there is nothing to do this week.</p>');
+    ORDER.concat(Object.keys(RUNNER).filter(function (k) { return ORDER.indexOf(k) < 0; })).forEach(function (who) {
+      var rows = on.filter(function (r) { return (r.runner || "jack") === who; });
+      if (!rows.length) return;
+      h.push('<section class="fw-sec"><h3>' + esc(RUNNER[who] || who) + ' <span class="fw-n">' + rows.length + "</span></h3><ol>");
+      rows.forEach(function (r) {
+        var over = r.weekly_budget_cents > 0 && r.spent7_cents > r.weekly_budget_cents;
+        h.push("<li><b>" + esc(r.command) + "</b>" +
+          '<div class="fw-meta">' + esc(r.name) + " · level " + r.level +
+          (r.weekly_budget_cents ? " · budget " + money(r.weekly_budget_cents) + "/wk" : "") +
+          (r.spent7_cents ? ' · <span class="' + (over ? "fw-over" : "") + '">spent ' + money(r.spent7_cents) + " last 7 days</span>" : "") +
+          (r.target_zips && r.target_zips.length ? " · ZIPs " + esc(r.target_zips.join(", ")) : "") +
+          (r.status !== "live" ? ' · <span class="fw-tag">' + esc(({ built_off: "built, was off", partly_built: "partly built", idea: "idea only" })[r.status] || r.status) + "</span>" : "") +
+          "</div>" + (r.kpi_line ? '<div class="fw-kpi">Count: ' + esc(r.kpi_line) + "</div>" : "") + "</li>");
+      });
+      h.push("</ol></section>");
+    });
+    var idle = S.rows.filter(function (r) { return !(r.enabled && r.level > 0) && r.status === "live"; });
+    if (idle.length) h.push('<p class="fw-sub">Built and ready but off this week: ' + idle.map(function (r) { return esc(r.name); }).join(", ") + ".</p>");
+    h.push("</div>");
+    pane.innerHTML = h.join("");
+    pane.querySelector("#fw-print").onclick = function () { window.print(); };
+  }
+
+  function css() {
+    if (document.getElementById("fw-css")) return;
+    var s = document.createElement("style"); s.id = "fw-css";
+    s.textContent = ".fw h2{margin:0 0 4px;font-size:20px}.fw-head{display:flex;justify-content:space-between;gap:12px;align-items:flex-start;margin-bottom:8px}" +
+      ".fw-sub{color:#5E6776;font-size:14px;margin:0 0 8px}.fw-print{padding:8px 12px;border:1px solid #004AAD;color:#004AAD;background:#fff;border-radius:8px;cursor:pointer;font-size:14px;white-space:nowrap}" +
+      ".fw-sec{background:#fff;border:1px solid #e3e7ee;border-radius:12px;margin:10px 0;padding:6px 14px}.fw-sec h3{font-size:16px;margin:8px 0}.fw-n{color:#5E6776;font-weight:500;font-size:13px}" +
+      ".fw-sec ol{margin:0 0 8px;padding-left:22px}.fw-sec li{padding:6px 0;border-bottom:1px solid #f1f3f6;font-size:15px}.fw-sec li:last-child{border-bottom:0}" +
+      ".fw-meta,.fw-kpi{color:#5E6776;font-size:12.5px;margin-top:2px}.fw-over{color:#a2470d;font-weight:700}.fw-tag{background:#fde9dc;color:#a2470d;border-radius:999px;padding:1px 7px;font-weight:700}" +
+      "@media print{.tabs,.top,header,#fw-print{display:none!important}.fw-sec{break-inside:avoid;border:0}}@media(max-width:700px){.fw-head{flex-direction:column}}";
+    document.head.appendChild(s);
+  }
+
+  var DEMO_ROWS = [
+    { key: "flyer_tubes", name: "Newspaper-tube flyers", runner: "field_agent", enabled: true, level: 50, weekly_budget_cents: 15000, spent7_cents: 9000, status: "live", command: "Offer agents 2,200 newspaper-tube flyers on cleared routes", target_zips: [], kpi_line: "flyers, scans, leads, bookings" },
+    { key: "yard_signs", name: "Yard signs", runner: "field_agent", enabled: true, level: 50, weekly_budget_cents: 5000, spent7_cents: 0, status: "built_off", command: "Offer agents 88 yard-sign placements in 55416, 55410, 55408", target_zips: ["55416", "55410", "55408"], kpi_line: "signs out, scans, leads" },
+    { key: "events", name: "Live events + booths", runner: "field_agent", enabled: true, level: 40, weekly_budget_cents: 20000, spent7_cents: 0, status: "partly_built", command: "Offer agents 2 live events (booth + sign-up sheet)", target_zips: [], kpi_line: "events, sign-ups, leads" },
+    { key: "walk_ins", name: "Office walk-ins", runner: "field_agent", enabled: true, level: 30, weekly_budget_cents: 0, spent7_cents: 0, status: "built_off", command: "Offer agents 23 office walk-ins near this week's cleans in 55416, 55410, 55408", target_zips: [], kpi_line: "visits, contacts, leads" },
+    { key: "google_lsa", name: "Google Local Services Ads", runner: "jack", enabled: true, level: 60, weekly_budget_cents: 10000, spent7_cents: 12500, status: "built_off", command: "Keep LSA at $100 a week, office cleaning only; dispute junk leads", target_zips: [], kpi_line: "leads, cost per lead, bookings" }
+  ];
+
+  window.FieldWeekTab = {
+    render: function (pane, opts) {
+      css();
+      if (opts.demo) { S.rows = DEMO_ROWS; S.week = "demo"; render(pane, opts); return; }
+      render(pane, opts);
+      opts.sb.rpc("field_marketing_week").then(function (res) {
+        if (res.error) { S.err = res.error.message; S.rows = null; render(pane, opts); return; }
+        S.err = ""; S.rows = res.data || []; S.week = S.rows.length ? S.rows[0].week_of : null; render(pane, opts);
+      });
+    }
+  };
+})();
