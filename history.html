@@ -7,7 +7,8 @@
 <title>Business history · Two Hour Maids</title>
 <!-- Business history from BookingKoala (1931; web + desktop only). The owner loads BookingKoala's bookings export (CSV) once; the page shows
      monthly volume, crew ratings, customer health (booked / haven't booked lately) and the app's past visits still marked scheduled next to
-     what BookingKoala says happened. Read-only apart from loading the history table: nothing is charged, sent or deleted, and BookingKoala
+     what BookingKoala says happened. Owner (2501 + 2502 applied 2026-11-30; 2503 NOT APPLIED until Jack's yes): close those visits out from BookingKoala's record (under the
+     bk_settle_on switch, undo per run) and a week-by-week parallel run of BookingKoala vs the app vs the bank. Read-only apart from loading the history table: nothing is charged, sent or deleted, and BookingKoala
      itself is never touched (exports only). Manager sign-in; loading is owner only. ?demo=1 shows sample data. -->
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.min.js"></script>
 <style>
@@ -20,6 +21,8 @@
   td.n, th.n { text-align: right; } .bar { display: inline-block; height: 8px; background: #0A47A8; border-radius: 4px; vertical-align: middle; }
   .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; } button { padding: 8px 12px; border: 1px solid #0A47A8; background: #0A47A8; color: #fff; border-radius: 8px; cursor: pointer; font-size: 14px; }
   .pill { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 12px; background: #eef0f4; } .pill.done { background: #e6f4ea; color: #157347; }
+  .pill.wait { background: #fff4e0; color: #8a5300; } button.ghost { background: #fff; color: #0A47A8; padding: 4px 10px; font-size: 13px; } button:disabled { opacity: .5; cursor: default; }
+  td.ok { color: #157347; } td.diff { color: #8a5300; } td.d { white-space: nowrap; } .scroll { overflow-x: auto; }
 </style>
 </head>
 <body>
@@ -36,8 +39,20 @@
   <section><h2>Crews</h2><table><thead><tr><th>Team</th><th class="n">Visits</th><th class="n">Ratings</th><th class="n">Average</th><th>What customers wrote</th></tr></thead><tbody id="teams"></tbody></table></section>
   <section><h2>Haven't booked lately</h2><p class="note">Came at least twice, nothing booked, and it has been well past their usual gap. Highest spend first. A list to look at, not a message.</p>
     <table><thead><tr><th>Customer</th><th>Phone</th><th class="n">Visits</th><th>Last visit</th><th class="n">Usual gap</th><th class="n">Days since</th><th>Frequency</th><th class="n">Spent</th></tr></thead><tbody id="lapsed"></tbody></table></section>
-  <section><h2>App visits still marked scheduled</h2><p class="note">These dates have passed but the app never closed them out, so pay, revenue and scorecards miss them. BookingKoala's word on that day is shown.</p>
+  <section id="pastSec"><h2>App visits still marked scheduled</h2><p class="note">These dates have passed but the app never closed them out, so pay, revenue and scorecards miss them. BookingKoala's word on that day is shown.</p>
     <table><thead><tr><th>Date</th><th>Customer</th><th>BookingKoala says</th></tr></thead><tbody id="past"></tbody></table></section>
+  <section id="settleSec" hidden><h2>Close out past visits from BookingKoala</h2>
+    <p class="note">Past app visits still marked scheduled, what Stripe collected for them and what BookingKoala says happened. Paid in Stripe (at least half the price) or Charged in BookingKoala = done and paid with that amount.
+      Completed = done; the payment stays open for you (cash, check, void or charge, as today). Everything else is left alone. Only visits at least 4 days old.
+      No text, email, charge or crew push goes out, and each close-out can be undone. Owner only.</p>
+    <p class="note" id="settleSum"></p>
+    <div class="row"><button id="settleBtn" disabled>Close out</button><span class="note" id="settleMsg"></span></div>
+    <table><thead><tr><th>Date</th><th>Customer</th><th>BookingKoala says</th><th class="n">Paid</th><th>What happens</th></tr></thead><tbody id="settle"></tbody></table>
+    <div id="runsWrap" hidden><h2 style="margin-top:14px">Close-outs so far</h2><table><thead><tr><th>When</th><th>By</th><th class="n">Visits</th><th class="n">Paid</th><th></th></tr></thead><tbody id="runs"></tbody></table></div></section>
+  <section id="parallelSec" hidden><h2>Parallel run: BookingKoala, the app, Stripe and the bank, week by week</h2>
+    <p class="note" id="parallelSub">Until the app runs on its own, both systems should tell the same story. A week agrees when every visit BookingKoala calls done is done in the app,
+      nothing past is still open, and the money collected matches. Stripe in = cards charged that week (by charge day); bank deposits land a day or more later and include other income. Both are shown, not matched.<span id="bankThrough"></span></p>
+    <div class="scroll"><table><thead><tr><th>Week of</th><th class="n">BookingKoala done</th><th class="n">App done</th><th class="n">Open in app</th><th class="n">BookingKoala collected</th><th class="n">App collected</th><th class="n">Stripe in</th><th class="n">Bank deposits</th><th>Agree?</th></tr></thead><tbody id="parallel"></tbody></table></div></section>
 </main>
 <script>
   var SUPABASE_URL = "https://isbhlmihbibdnajvicrj.supabase.co";
@@ -94,12 +109,72 @@
       .then(function () { $("preview").textContent = "Loaded " + done + " bookings (" + matched + " matched to app customers)."; return board(); })
       .catch(function (e) { $("preview").textContent = /owner only/.test(e.message) ? "Only the owner can load history." : "Could not load: " + e.message; $("load").disabled = false; });
   };
-  function board() { return sb.rpc("bk_history_board").then(function (r) { if (r.error) return $("sub").textContent = /managers only/.test(r.error.message) ? "Owners and managers only." : "Could not load: " + r.error.message; render(r.data || {}); }); }
+  function cents(c) { return c == null ? "–" : "$" + (Number(c) / 100).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
+  var ACTION = { done_paid: "Done + paid", done_unpaid: "Done, payment open", leave: "Left as is" };
+  function settleRender(p) {
+    var v = p.visits || [], c = p.counts || {}, n = (c.done_paid || 0) + (c.done_unpaid || 0), runs = p.runs || [];
+    $("pastSec").hidden = true; $("settleSec").hidden = false;
+    $("settleSum").textContent = (c.done_paid || 0) + " to mark done and paid (" + cents(p.paid_cents) + "), " + (c.done_unpaid || 0) + " to mark done with the payment open ("
+      + cents(p.owed_cents) + " owed in BookingKoala), " + (c.leave || 0) + " left as is." + (p.paid_from_stripe ? " " + p.paid_from_stripe + " of the paid ones are paid in Stripe." : "") + (p.bk_loaded_at ? " BookingKoala export loaded " + String(p.bk_loaded_at).slice(0, 10) + "." : "");
+    $("settleBtn").textContent = "Close out " + n + " visit" + (n === 1 ? "" : "s");
+    $("settleBtn").disabled = !sb || !p.switch_on || !n;
+    $("settleMsg").textContent = p.switch_on ? "" : "Switched off. Turn on \u201cClose out past visits from BookingKoala\u201d on the Switches page to use this button (and the nightly close-out).";
+    $("settle").innerHTML = v.map(function (x) {
+      var s = x.bk_status, pill = s ? "<span class=\"pill" + (s === "Charged" || s === "Completed" ? " done" : " wait") + "\">" + esc(s) + "</span>" : "<span class=\"note\">none</span>";
+      return "<tr><td class=\"d\">" + esc(x.visit_date) + "</td><td>" + esc(x.customer || "–") + "</td><td>" + pill + (x.matched_by === "customer_and_date" ? " <span class=\"note\">same customer, same day</span>" : "")
+        + "</td><td class=\"n\">" + (x.paid_from === "stripe" ? cents(x.stripe_paid_cents) + " <span class=\"note\">Stripe</span>" : s === "Charged" ? cents(x.bk_paid_cents || x.bk_final_cents) : "–") + "</td><td><b>" + esc(ACTION[x.action] || x.action) + "</b> <span class=\"note\">" + esc(x.reason) + "</span></td></tr>";
+    }).join("") || "<tr><td colspan=\"5\" class=\"note\">Every past visit is closed out.</td></tr>";
+    $("runsWrap").hidden = !runs.length;
+    $("runs").innerHTML = runs.map(function (r) {
+      var live = r.visits - r.undone;
+      return "<tr><td>" + esc(String(r.at).slice(0, 16).replace("T", " ")) + "</td><td>" + esc(r.by || "Nightly") + "</td><td class=\"n\">" + r.visits + "</td><td class=\"n\">" + r.paid
+        + "</td><td>" + (live > 0 ? "<button class=\"ghost\" data-run=\"" + esc(r.run_id) + "\">Undo</button>" : "<span class=\"note\">undone</span>") + "</td></tr>";
+    }).join("");
+  }
+  function parallelRender(pr) {
+    var w = pr.weeks || [];
+    $("parallelSec").hidden = false;
+    var st = pr.stripe || {};
+    $("bankThrough").textContent = (pr.bank_last_deposit ? " Last deposit in the bank feed: " + pr.bank_last_deposit + "." : "")
+      + (st.seen_at ? " Stripe copied " + String(st.seen_at).slice(0, 10) + " from " + (st.accounts || []).join(", ") + "." : " Stripe not copied yet (switch \u201cCopy Stripe charges\u201d).");
+    $("parallel").innerHTML = w.map(function (x) {
+      return "<tr><td class=\"d\">" + esc(x.ws) + "</td><td class=\"n\">" + x.bk_done + (x.bk_not_closed ? " <span class=\"note\">+" + x.bk_not_closed + " not closed</span>" : "") + "</td><td class=\"n\">" + x.app_done
+        + "</td><td class=\"n\">" + x.app_open + "</td><td class=\"n\">" + cents(x.bk_paid_cents) + "</td><td class=\"n\">" + cents(x.app_collected_cents) + "</td><td class=\"n\">" + cents(x.stripe_collected_cents) + "</td><td class=\"n\">" + cents(x.bank_deposits_cents)
+        + "</td><td class=\"" + (x.agree ? "ok\">Yes" : "diff\">" + (x.notes || []).map(esc).join("; ")) + "</td></tr>";
+    }).join("");
+  }
+  function ownerBoards() {
+    sb.rpc("bk_settle_preview").then(function (r) { if (!r.error) settleRender(r.data || {}); });
+    sb.rpc("bk_parallel_run", { p_weeks: 8 }).then(function (r) { if (!r.error) parallelRender(r.data || {}); });
+  }
+  $("settleBtn").onclick = function () {
+    if (!sb || !confirm("Close out these visits from BookingKoala's record? Nothing is sent or charged, and you can undo it.")) return;
+    $("settleBtn").disabled = true; $("settleMsg").textContent = "Closing out…";
+    sb.rpc("bk_settle_run").then(function (r) {
+      $("settleMsg").textContent = r.error ? "Could not close out: " + r.error.message : "Closed out " + (r.data.done_paid + r.data.done_unpaid) + " visits (" + r.data.done_paid + " paid).";
+      ownerBoards();
+    });
+  };
+  $("runs").onclick = function (e) {
+    var run = e.target && e.target.getAttribute("data-run");
+    if (!run || !sb || !confirm("Put these visits back the way they were? A visit someone changed since is left as it is.")) return;
+    sb.rpc("bk_settle_undo", { p_run: run }).then(function (r) { $("settleMsg").textContent = r.error ? "Could not undo: " + r.error.message : "Put back " + r.data.undone + " visits" + (r.data.kept ? "; " + r.data.kept + " changed since, left as they are." : "."); ownerBoards(); });
+  };
+  function board() { return sb.rpc("bk_history_board").then(function (r) { if (r.error) return $("sub").textContent = /managers only/.test(r.error.message) ? "Owners and managers only." : "Could not load: " + r.error.message; render(r.data || {}); ownerBoards(); }); }
   if (q.get("demo") === "1") {
     render({ loaded: 360, last_loaded: "2026-11-26", months: [{ month: "2026-09", visits: 41, customers: 30, revenue: 8900, tips: 420 }, { month: "2026-10", visits: 52, customers: 38, revenue: 11240, tips: 610 }],
       teams: [{ team: "Jack (Owner) and Maria", visits: 180, rated: 14, avg_rating: 4.93, comments: [{ date: "2026-10-03", rating: 5, comment: "Great Service!" }] }],
       customers: { total: 120, booked: 61, one_time_no_rebook: 33, not_in_app: 9, lapsed: [{ name: "Sample Customer", phone: "612-555-0100", visits: 6, last_visit: "2026-09-12", gap_days: 21, days_since: 75, frequency: "Every 3 Weeks", revenue: 1320 }] },
       fos_past_scheduled: [{ date: "2026-11-20", customer: "Sample Customer", bk_status: "Charged" }, { date: "2026-11-21", customer: "Another Customer", bk_status: null }] });
+    settleRender({ switch_on: false, bk_loaded_at: "2026-11-27", counts: { done_paid: 1, done_unpaid: 1, leave: 2 }, paid_cents: 22500, owed_cents: 19300, runs: [],
+      visits: [{ visit_date: "2026-11-16", customer: "Sample Customer", bk_status: "Upcoming", matched_by: "booking_number", stripe_paid_cents: 22500, paid_from: "stripe", action: "done_paid", reason: "Paid in Stripe ($225.00); BookingKoala says Upcoming" },
+               { visit_date: "2026-11-17", customer: "Another Customer", bk_status: "Completed", matched_by: "customer_and_date", action: "done_unpaid", reason: "Done in BookingKoala, not charged there" },
+               { visit_date: "2026-11-24", customer: "Third Customer", bk_status: "Upcoming", matched_by: "booking_number", action: "leave", reason: "BookingKoala still says Upcoming: load a newer export" },
+               { visit_date: "2026-11-28", customer: "Fourth Customer", bk_status: null, action: "leave", reason: "No BookingKoala visit matches" }] });
+    parallelRender({ bank_last_deposit: "2026-11-22", stripe: { seen_at: "2026-12-01", accounts: ["acct_1TYbbiRaCAVm3BP3"] }, weeks: [
+      { ws: "2026-11-09", bk_done: 9, bk_not_closed: 0, app_done: 9, app_open: 0, bk_paid_cents: 201500, app_collected_cents: 201500, stripe_collected_cents: 201500, bank_deposits_cents: 188420, agree: true, notes: [] },
+      { ws: "2026-11-16", bk_done: 11, bk_not_closed: 2, app_done: 0, app_open: 13, bk_paid_cents: 244000, app_collected_cents: 0, stripe_collected_cents: 239800, bank_deposits_cents: 230100, agree: false,
+        notes: ["13 past visits are still open in the app", "BookingKoala has not closed 2 (load a newer export)"] }] });
   } else if (!window.supabase) { $("sub").textContent = "Could not load. Check your connection and reload."; }
   else {
     sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, { auth: { persistSession: true, autoRefreshToken: true, storageKey: "tdm-manager-portal" } });
