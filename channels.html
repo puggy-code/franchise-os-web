@@ -318,6 +318,7 @@
 <script src="back-office-tab.js"></script>
 <script src="control-board-tab.js"></script>
 <script src="field-week-tab.js"></script>
+<script src="seo-ai-panel.js"></script>
 <!-- Communications (2531, owner only): email/text sequences and templates, ad copy, Twilio numbers and health, inbound messages. -->
 <script src="comms-tab.js"></script>
 <!-- Execute (2026-11-30): what you control here vs what is still to be built, and who carries out each channel. Reads live functions only. -->
@@ -605,7 +606,11 @@
     if (!S.me) return;
     var pane = document.querySelector('[data-pane="' + S.tab + '"]');
     if (S.tab === "overview") renderOverview(pane);
-    else if (S.tab === "marketing" || S.tab === "hiring") renderChannels(pane, S.tab);
+    else if (S.tab === "marketing" || S.tab === "hiring") {
+      renderChannels(pane, S.tab);
+      // Search & AI first on the Marketing tab (website-seo module, 2026-11-30): website score, today's SEO plan, Google, AI assistants.
+      if (S.tab === "marketing" && window.SeoAiPanel) window.SeoAiPanel.render(pane, { sb: api.sb, demo: DEMO, canEdit: S.canEdit });
+    }
     else if (S.tab === "outreach" || S.tab === "emily") renderMac(pane, S.tab);
     else if (S.tab === "emilytexts" && window.EmilyTexts) window.EmilyTexts.render(pane, { sb: api.sb, demo: DEMO, canEdit: S.canEdit });
     else if (S.tab === "ideas") renderIdeas(pane);
