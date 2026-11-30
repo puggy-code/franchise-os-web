@@ -399,6 +399,9 @@
       setChannel: function (key, v) {
         return sb.rpc("set_channel", { p_key: key, p_enabled: v.enabled, p_level: v.level, p_weekly_budget_cents: v.weekly_budget_cents }).then(ok);
       },
+      // The switches behind a channel (app and Mac levers, 2490). Turning a channel OFF offers to turn these off too (launch dry run 2026-11-30).
+      levers: function () { return sb.rpc("channel_levers_board").then(ok); },
+      setLever: function (ch, lever, on) { return sb.rpc("set_channel_lever", { p_channel: ch, p_lever: lever, p_on: on }).then(ok); },
       macStatus: function () {
         return sb.rpc("request_marketing_status").then(ok).then(function (jid) {
           var tries = 0;
@@ -437,6 +440,12 @@
       mk("careers_page", "hiring", "Website hiring", "Careers page (join / apply)", "join.html + apply.html + Big 5", true, 100, 0, "apply flow"),
       mk("employee_referral", "hiring", "Referrals", "Staff referral bonus", "Crew refers a friend", false, 0, 0)
     ];
+    var demoLevers = [
+      { channel_key: "meta_ads", lever_key: "meta_campaign_live", kind: "mac_switch", label: "Mac Meta campaign builder", settable: true, state: "on" },
+      { channel_key: "google_business", lever_key: "machine_gbp_on", kind: "mac_switch", label: "iPhone A posts approved profile updates", settable: true, state: "on" },
+      { channel_key: "cold_email", lever_key: "cadence_on", kind: "mac_switch", label: "Weekly mailing plan (outreach cadence)", settable: true, state: "on" },
+      { channel_key: "customer_referral", lever_key: "referral_ask_enabled", kind: "org_switch", label: "Referral ask text", settable: true, state: "on" },
+      { channel_key: "angi", lever_key: "angi_budget", kind: "outside", label: "Monthly cap set inside Angi", settable: false, state: "" }];
     var kp = chans.map(function (c, i) { return { key: c.key, leads7: c.enabled ? (i % 5) + 1 : 0, leads28: c.enabled ? (i % 5) * 4 + 3 : 0, spend28_cents: c.weekly_budget_cents * 3,
       bookings28: c.enabled ? i % 3 : 0, revenue28_cents: c.enabled ? (i % 3) * 18900 : 0, reach28: 0, extra28: c.area === "hiring" ? { applicants: 9, hires: 1 } : {} }; });
     var items = [];
@@ -471,6 +480,9 @@
         return delay([0, 1, 2, 5, 9, 12, 20].map(function (d, i) { return { started_at: new Date(now - d * 864e5).toISOString(), language: i % 3 ? "en" : "es", area: ["Richfield", "Bloomington", "Minneapolis"][i % 3] }; }));
       },
       setChannel: function (key, v) { var c = chans.filter(function (x) { return x.key === key; })[0]; Object.assign(c, v); return delay(c); },
+      levers: function () { return delay(demoLevers); },
+      setLever: function (ch, lever, on) { demoLevers.forEach(function (l) { if (l.lever_key === lever) l.state = l.kind === "mac_switch" ? "queued" : on ? "on" : "off"; });
+        return delay(demoLevers.filter(function (l) { return l.lever_key === lever; })[0].state); },
       macStatus: function () {
         return delay({ outreach: { sequence: [{ day: 0, channel: "email", label: "Day 0: Email" }, { day: 1, channel: "call", label: "Day 1: Call" }, { day: 2, channel: "postcard", label: "Day 2: Postcard" },
             { day: 3, channel: "ad", label: "Day 3: Building ad" }, { day: 7, channel: "email", label: "Day 7: Email" }, { day: 12, channel: "letter", label: "Day 12: Letter" }],
@@ -520,6 +532,7 @@
                         api.spend().catch(function () { return []; }), api.spendTotals().catch(function () { return null; })]).then(function (r) {
       var keep = {}; (S.chans || []).forEach(function (c) { keep[c.key] = c; });
       S.chans = r[0].map(function (c) { var old = keep[c.key]; if (old) { Object.assign(old, c); return old; } return c; });
+      S.chans.forEach(function (c) { c._serverOn = !!c.enabled; });
       S.kpi = {}; r[1].forEach(function (k) { S.kpi[k.key] = k; });
       S.weeks = {}; r[2].forEach(function (w) { (S.weeks[w.key] = S.weeks[w.key] || {})[w.week] = w; });
       S.board = {}; (r[3] || []).forEach(function (b) { S.board[b.key] = b; });
@@ -810,10 +823,34 @@
       S.timers[c.key] = null;
       api.setChannel(c.key, { enabled: c.enabled, level: c.level, weekly_budget_cents: c.weekly_budget_cents }).then(function (row) {
         if (row) { c.enabled = row.enabled; c.level = row.level; c.weekly_budget_cents = row.weekly_budget_cents; }
+        var turnedOff = c._serverOn && !c.enabled; c._serverOn = !!c.enabled;
         msg.textContent = "Saved · every app sees this now"; S.changes = null; renderStats(); if (after) after();
+        if (turnedOff) leversOff(c, msg);
         setTimeout(function () { if (msg.textContent.indexOf("Saved") === 0) msg.textContent = msg.id === "mix-msg" ? "All saved" : ""; }, 2500);
       }).catch(function (e) { msg.style.color = "var(--t-ink-2)"; msg.textContent = "Not saved yet: " + (e.message || "try again"); });
     }, 600);
+  }
+
+  // A channel switch stops only work that reads it. App switches (organizations) and Mac switches behind a channel keep running until they are
+  // moved too (launch dry run 2026-11-30: name_three and retention_gifts ran while their channels showed OFF). So when the owner turns a channel
+  // OFF, the board lists the levers it can move that are still on and offers to turn them off. It never turns a lever ON.
+  function leversOff(c, msg) {
+    if (!S.canEdit || !api.levers) return;
+    api.levers().then(function (all) {
+      var on = (all || []).filter(function (l) { return l.channel_key === c.key && l.settable && l.state === "on" && l.lever_key !== "test_mode"; });
+      if (!on.length) return;
+      var text = c.name + " is off. These switches behind it are still on:\n\n" + on.map(function (l) { return "\u2022 " + l.label + (l.kind === "mac_switch" ? " (Mac)" : " (app)"); }).join("\n") +
+        "\n\nTurn them off too? (Turning the channel back on later does not turn them back on.)";
+      if (!window.confirm(text)) { msg.textContent = "Saved · " + on.length + " switch" + (on.length > 1 ? "es" : "") + " behind it still on (Control board > Levers)"; return; }
+      return Promise.all(on.map(function (l) { return api.setLever(l.channel_key, l.lever_key, false).then(function (st) { return st; }, function () { return "error"; }); }))
+        .then(function (res) {
+          var bad = res.filter(function (x) { return x === "error"; }).length;
+          msg.style.color = bad ? "var(--t-ink-2)" : "";
+          msg.textContent = bad ? "Channel off; " + bad + " of " + on.length + " switches could not be turned off (Control board > Levers)"
+            : "Channel and " + on.length + " switch" + (on.length > 1 ? "es" : "") + " behind it off" + (res.indexOf("queued") >= 0 ? " (Mac ones at its next check-in)" : "");
+          S.changes = null;
+        });
+    }).catch(function () {});
   }
 
   // ------------------------------------------------------------------ overview: KPI charts + budget mixer
