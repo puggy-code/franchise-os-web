@@ -328,6 +328,8 @@
 <!-- Execute (2026-11-30): what you control here vs what is still to be built, and who carries out each channel. Reads live functions only. -->
 <script src="execute-tab.js"></script>
 <script src="lead-sources-tab.js"></script>
+<!-- Ad budgets on a Google / Meta channel card (2580/2581): live budget, approval card, spend read back, caps, owner setup. Shows only once ad-budgets-panel.js is published next to this page. -->
+<script src="ad-budgets-panel.js"></script>
 <script>
   // Rules check (Jack 2026-11-22 #1075): before a texting, calling, email, ad or mail channel goes ON, show its legal and opt-out checks.
   var CHANNEL_RULES = (function () { try { return JSON.parse(document.getElementById("channel-rules").textContent); } catch (e) { return { kinds: {}, rules: {}, labels: {} }; } })();
@@ -686,6 +688,14 @@
     qi.addEventListener("input", function () { S.q = qi.value; var pos = qi.selectionStart; renderChannels(pane, area); var n = $("q-" + area); n.focus(); n.setSelectionRange(pos, pos); });
     pane.querySelectorAll("[data-f]").forEach(function (b) { b.addEventListener("click", function () { S[fkey] = b.getAttribute("data-f"); renderChannels(pane, area); }); });
     pane.querySelectorAll(".ch").forEach(wire);
+    pane.querySelectorAll("[data-ads]").forEach(function (b) {
+      b.addEventListener("click", function () {
+        var box = b.nextElementSibling, open = box.hidden, c = S.chans.filter(function (x) { return x.key === b.getAttribute("data-ads"); })[0];
+        box.hidden = !open; b.setAttribute("aria-expanded", String(open));
+        var grid = b.closest(".grid"); if (grid) grid.style.alignItems = grid.querySelector(".ch-ads-box:not([hidden])") ? "start" : "";
+        if (open) window.AdBudgetsPanel.render(box, { sb: api.sb, demo: DEMO, canEdit: S.canEdit, channel: c });
+      });
+    });
     if (area === "hiring") jobCallsPanel();
   }
 
@@ -738,7 +748,13 @@
       '<div class="ch-ctl"><div class="lv"><label><span>Level</span><b class="lvw">' + lvlWord(c.enabled ? c.level : 0) + " · " + (c.enabled ? c.level : 0) + "</b></label>" +
       '<input type="range" min="0" max="100" step="5" value="' + (c.enabled ? c.level : 0) + '" style="--p:' + (c.enabled ? p : "0%") + '" aria-label="' + esc(c.name) + ' level"' + dis + ">" +
       '<div class="ticks"><span>Off</span><span>Low</span><span>Med</span><span>High</span></div></div>' +
-      dial(c) + "</div>" + profileRow(c) + kpiChips(c) + trendRow(c) + '<div class="saved" aria-live="polite"></div></div>';
+      dial(c) + "</div>" + profileRow(c) + kpiChips(c) + trendRow(c) + adsRow(c) + '<div class="saved" aria-live="polite"></div></div>';
+  }
+
+  // Ad budgets (2580/2581): a Google / Meta channel gets a fold-out with web/ad-budgets-panel.js, when that file is published next to this page.
+  function adsRow(c) {
+    if (!window.AdBudgetsPanel || window.AdBudgetsPanel.channels.indexOf(c.key) < 0) return "";
+    return '<div class="ch-ads"><button class="chip" data-ads="' + esc(c.key) + '" aria-expanded="false">Ad budgets on ' + (c.key.indexOf("meta") >= 0 ? "Meta" : "Google") + ' ›</button><div class="ch-ads-box" hidden></div></div>';
   }
 
   // 2490 profile: status, who runs it, what the dial means, budget vs spend (28 days). Empty until marketing_channel_board() is applied.
