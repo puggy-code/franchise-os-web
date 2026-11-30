@@ -2,7 +2,10 @@
    What the field team, the VA and the Mac should do this week, worked out from each channel's switch, level (dial) and weekly budget
    in channel_control, read through field_marketing_week() (owner + managers). Nothing here sends, spends or assigns: field agents are
    1099 and work is OFFERED, never assigned (the wording below says "offer"). Change a dial in the Marketing tab; this list follows it.
-   Print = a one-page sheet for the Monday huddle. */
+   Print = a one-page sheet for the Monday huddle.
+   2531 (2026-11-30): reads channel_week_commands() (the same rows plus a command for every channel that had none) and falls back to
+   field_marketing_week() until 2531 is applied. "Log the week" records spend, units, leads and bookings for a channel nothing else
+   records (log_channel_week, append-only: logging again corrects it). Logging records numbers only; it moves no money. */
 (function () {
   var RUNNER = { field_agent: "Field agents (offered)", va: "VA", mac: "Mac automation", jack: "Jack", manager: "Manager", crew: "Crews at their cleans", emily: "Emily" };
   var ORDER = ["field_agent", "crew", "va", "manager", "mac", "emily", "jack"];
@@ -34,7 +37,12 @@
           (r.spent7_cents ? ' · <span class="' + (over ? "fw-over" : "") + '">spent ' + money(r.spent7_cents) + " last 7 days</span>" : "") +
           (r.target_zips && r.target_zips.length ? " · ZIPs " + esc(r.target_zips.join(", ")) : "") +
           (r.status !== "live" ? ' · <span class="fw-tag">' + esc(({ built_off: "built, was off", partly_built: "partly built", idea: "idea only" })[r.status] || r.status) + "</span>" : "") +
-          "</div>" + (r.kpi_line ? '<div class="fw-kpi">Count: ' + esc(r.kpi_line) + "</div>" : "") + "</li>");
+          "</div>" + (r.kpi_line ? '<div class="fw-kpi">Count: ' + esc(r.kpi_line) + "</div>" : "") +
+          (S.canLog ? '<details class="fw-log" data-key="' + esc(r.key) + '"><summary>Log the week</summary><form>' +
+            '<label>Spent $<input name="spend" inputmode="decimal" size="6"></label><label>' + esc(r.unit || "Units") + ' <input name="units" inputmode="numeric" size="5"></label>' +
+            '<label>Leads <input name="leads" inputmode="numeric" size="4"></label><label>Booked <input name="bookings" inputmode="numeric" size="4"></label>' +
+            '<label class="fw-note">Note <input name="note" maxlength="500"></label><button type="submit">Save</button><span class="fw-saved" aria-live="polite"></span></form></details>' : "") +
+          "</li>");
       });
       h.push("</ol></section>");
     });
@@ -43,6 +51,19 @@
     h.push("</div>");
     pane.innerHTML = h.join("");
     pane.querySelector("#fw-print").onclick = function () { window.print(); };
+    pane.querySelectorAll(".fw-log form").forEach(function (f) {
+      f.addEventListener("submit", function (ev) {
+        ev.preventDefault();
+        var key = f.parentNode.getAttribute("data-key"), msg = f.querySelector(".fw-saved"), n = function (x) { return Math.max(0, Math.round(Number(String(f[x].value || "0").replace(/[$,]/g, "")) || 0)); };
+        var args = { p_key: key, p_week: S.week && S.week !== "demo" ? S.week : null, p_spend_cents: Math.round(Number(String(f.spend.value || "0").replace(/[$,]/g, "")) * 100) || 0,
+                     p_units: n("units"), p_leads: n("leads"), p_bookings: n("bookings"), p_note: f.note.value || "" };
+        msg.textContent = "Saving…";
+        if (!S.sb) { msg.textContent = "Saved (demo)"; return; }
+        S.sb.rpc("log_channel_week", args).then(function (res) {
+          msg.textContent = res.error ? "Not saved: " + res.error.message : "Saved. Log again to correct it.";
+        });
+      });
+    });
   }
 
   function css() {
@@ -52,6 +73,9 @@
       ".fw-sub{color:#5E6776;font-size:14px;margin:0 0 8px}.fw-print{padding:8px 12px;border:1px solid #004AAD;color:#004AAD;background:#fff;border-radius:8px;cursor:pointer;font-size:14px;white-space:nowrap}" +
       ".fw-sec{background:#fff;border:1px solid #e3e7ee;border-radius:12px;margin:10px 0;padding:6px 14px}.fw-sec h3{font-size:16px;margin:8px 0}.fw-n{color:#5E6776;font-weight:500;font-size:13px}" +
       ".fw-sec ol{margin:0 0 8px;padding-left:22px}.fw-sec li{padding:6px 0;border-bottom:1px solid #f1f3f6;font-size:15px}.fw-sec li:last-child{border-bottom:0}" +
+      ".fw-log{margin-top:4px;font-size:13px}.fw-log summary{cursor:pointer;color:#004AAD}.fw-log form{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;margin-top:6px}" +
+      ".fw-log input{border:1px solid #e3e7ee;border-radius:8px;padding:4px 6px;font:inherit}.fw-log .fw-note input{width:180px}.fw-log button{padding:5px 12px;border:1px solid #004AAD;color:#004AAD;background:#fff;border-radius:8px;cursor:pointer}" +
+      ".fw-saved{color:#5E6776}@media print{.fw-log{display:none}}" +
       ".fw-meta,.fw-kpi{color:#5E6776;font-size:12.5px;margin-top:2px}.fw-over{color:#a2470d;font-weight:700}.fw-tag{background:#fde9dc;color:#a2470d;border-radius:999px;padding:1px 7px;font-weight:700}" +
       "@media print{.tabs,.top,header,#fw-print{display:none!important}.fw-sec{break-inside:avoid;border:0}}@media(max-width:700px){.fw-head{flex-direction:column}}";
     document.head.appendChild(s);
@@ -68,12 +92,15 @@
   window.FieldWeekTab = {
     render: function (pane, opts) {
       css();
+      S.canLog = true; S.sb = opts.demo ? null : opts.sb; // owner + managers may log (log_channel_week checks the role)
       if (opts.demo) { S.rows = DEMO_ROWS; S.week = "demo"; render(pane, opts); return; }
       render(pane, opts);
-      opts.sb.rpc("field_marketing_week").then(function (res) {
+      function done(res) {
         if (res.error) { S.err = res.error.message; S.rows = null; render(pane, opts); return; }
         S.err = ""; S.rows = res.data || []; S.week = S.rows.length ? S.rows[0].week_of : null; render(pane, opts);
-      });
+      }
+      // channel_week_commands (2531) adds the fallback commands; until it is applied, the 2490 function answers alone.
+      opts.sb.rpc("channel_week_commands").then(function (res) { return res.error ? opts.sb.rpc("field_marketing_week") : res; }).then(done);
     }
   };
 })();

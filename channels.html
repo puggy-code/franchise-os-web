@@ -91,6 +91,7 @@
   .ch-prof .ch-st { display: inline-block; padding: 1px 8px; border-radius: 999px; font-weight: 700; margin-right: 6px; background: #eef0f4; color: #3c4350; }
   .ch-prof .st-live { background: #e6f4ea; color: #157347; } .ch-prof .st-idea { background: #FFED00; color: #10151E; } .ch-prof .st-partly_built { background: #fde9dc; color: #a2470d; }
   .ch-dialm { margin-top: 2px; }
+  .ch-spend b { font-weight: 650; } .ch-over { color: #a2470d; background: var(--amber-soft); border-radius: 6px; padding: 0 4px; }
   .tab .n { font-weight: 500; opacity: .7; margin-left: 5px; font-size: 12px; }
 
   /* overview grid */
@@ -287,6 +288,7 @@
       <button class="tab" data-tab="week" role="tab" id="tab-week" hidden>This week</button>
       <button class="tab" data-tab="controls" role="tab" id="tab-controls" hidden>Control board</button>
       <button class="tab" data-tab="backoffice" role="tab" id="tab-backoffice" hidden>Back office</button>
+      <button class="tab" data-tab="comms" role="tab" id="tab-comms" hidden>Communications</button>
       <button class="tab" data-tab="log" role="tab">Log</button>
     </div>
     <section data-pane="overview"></section>
@@ -300,6 +302,7 @@
     <section data-pane="week" hidden></section>
     <section data-pane="controls" hidden></section>
     <section data-pane="backoffice" hidden></section>
+    <section data-pane="comms" hidden></section>
     <section data-pane="log" hidden></section>
   </main>
 </div>
@@ -311,6 +314,8 @@
 <script src="back-office-tab.js"></script>
 <script src="control-board-tab.js"></script>
 <script src="field-week-tab.js"></script>
+<!-- Communications (2531, owner only): email/text sequences and templates, ad copy, Twilio numbers and health, inbound messages. -->
+<script src="comms-tab.js"></script>
 <script>
   // Rules check (Jack 2026-11-22 #1075): before a texting, calling, email, ad or mail channel goes ON, show its legal and opt-out checks.
   var CHANNEL_RULES = (function () { try { return JSON.parse(document.getElementById("channel-rules").textContent); } catch (e) { return { kinds: {}, rules: {}, labels: {} }; } })();
@@ -368,6 +373,9 @@
       kpis: function () { return sb.rpc("channel_kpis_mine").then(ok); },
       // 2490: each channel's profile (who runs it, status, what the dial means) and budget vs spend. Optional: fails quietly until applied.
       board: function () { return sb.rpc("marketing_channel_board").then(ok); },
+      // 2531: spend in the last 7 and 28 days against the budget, and what actually obeys the switch (channel_backends). Optional until applied.
+      spend: function () { return sb.rpc("channel_spend_board").then(ok); },
+      spendTotals: function () { return sb.rpc("channel_spend_totals").then(ok); },
       weeks: function () { return sb.from("channel_kpi_weeks").select("key, week, leads, spend_cents, bookings, revenue_cents, applicants, calls").order("week").then(ok); },
       items: function () { return all("channel_items", "ext_id, area, category, channel_key, kind, title, detail, source, link, made_on, status, rank", "ext_id"); },
       // Emily's after-call form (emily_calls, reason 'job'): only the date, language and area are read, for counts. No names or numbers.
@@ -433,6 +441,11 @@
       me: function () { return delay({ id: "demo", full_name: role === "manager" ? "Demo Manager" : "Demo Owner", role: role }); },
       channels: function () { return delay(chans); }, kpis: function () { return delay(kp); }, items: function () { return delay(items); },
       board: function () { return delay(chans.map(function (c, i) { return { key: c.key, status: ["live", "built_off", "partly_built", "idea"][i % 4], runner: ["field_agent", "va", "mac", "jack"][i % 4], dial_meaning: "Up: more each week. Back: fewer.", spent28_cents: i % 3 ? 0 : 12000, budget28_cents: (c.weekly_budget_cents || 0) * 4, gaps: "" }; })); },
+      spend: function () { return delay(chans.map(function (c, i) { var s7 = i % 3 ? 0 : Math.round(c.weekly_budget_cents * (i % 2 ? 1.2 : 0.6));
+        return { key: c.key, weekly_budget_cents: c.weekly_budget_cents, budget28_cents: c.weekly_budget_cents * 4, spend7_cents: s7, spend28_cents: s7 * 3, over7: s7 > c.weekly_budget_cents && s7 > 0,
+          backend: ["mac_gated", "weekly_command", "mac_own_switch", "app_switch"][i % 4], obeys_switch: ["Mac job skips itself when off.", "Off = not on the This week list.", "Mac setting; the channel switch is not read.", "Its own app switch."][i % 4],
+          needs: i % 4 === 2 ? ["mac"] : [], wired: "" }; })); },
+      spendTotals: function () { return delay({ books7_cents: 41000, books28_cents: 164000, channels7_cents: 30000, channels28_cents: 120000, unclaimed28_cents: 44000, books_account: "6000 Advertising and lead fees" }); },
       weeks: function () {
         var out = [], mon = new Date(); mon.setHours(12, 0, 0, 0); mon.setDate(mon.getDate() - ((mon.getDay() + 6) % 7));
         chans.forEach(function (c, i) { if (!c.enabled) return; for (var w = 11; w >= 0; w--) { var d = new Date(mon - w * 7 * 864e5);
@@ -474,6 +487,7 @@
         $("tab-controls").hidden = !window.ControlBoardTab; // owner + managers (switches owner only); Jack 2026-11-28
         $("tab-week").hidden = !window.FieldWeekTab; // this week's field-marketing plan from the dials (2490); owner + managers, read-only
         $("tab-backoffice").hidden = !window.BackOfficeTab; // owner + managers; hidden until back-office-tab.js is published next to this page (Jack 2026-11-26)
+        $("tab-comms").hidden = !S.canEdit || !window.CommsTab; // owner only (2531): drafts for Jack, pause only, read-only inbox
         $("tab-emilytexts").hidden = !S.canEdit || !window.EmilyTexts; // owner only; hidden until emily-texts.js is published next to this page
         $("signin-wrap").hidden = true; $("app").hidden = false; $("demo-note").hidden = !DEMO;
         $("who").textContent = (me.full_name || "") + (S.canEdit ? "" : " · view only");
@@ -487,12 +501,14 @@
     }).catch(function (e) { fail(e.message || String(e)); });
   }
   function loadData() {
-    return Promise.all([api.channels(), api.kpis(), api.weeks().catch(function () { return []; }), api.board().catch(function () { return []; })]).then(function (r) {
+    return Promise.all([api.channels(), api.kpis(), api.weeks().catch(function () { return []; }), api.board().catch(function () { return []; }),
+                        api.spend().catch(function () { return []; }), api.spendTotals().catch(function () { return null; })]).then(function (r) {
       var keep = {}; (S.chans || []).forEach(function (c) { keep[c.key] = c; });
       S.chans = r[0].map(function (c) { var old = keep[c.key]; if (old) { Object.assign(old, c); return old; } return c; });
       S.kpi = {}; r[1].forEach(function (k) { S.kpi[k.key] = k; });
       S.weeks = {}; r[2].forEach(function (w) { (S.weeks[w.key] = S.weeks[w.key] || {})[w.week] = w; });
       S.board = {}; (r[3] || []).forEach(function (b) { S.board[b.key] = b; });
+      S.spend = {}; (r[4] || []).forEach(function (x) { S.spend[x.key] = x; }); S.spendTotals = r[5];
       S.loadedAt = new Date();
       $("live").innerHTML = "<i></i>" + (DEMO ? "Demo" : "Updated " + S.loadedAt.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }));
       renderStats();
@@ -540,7 +556,8 @@
       if (c.area === "marketing") { t.mAll++; if (c.enabled) t.mOn++; } else { t.hAll++; if (c.enabled) t.hOn++; }
       if (c.enabled) { t.on++; t.budget += c.weekly_budget_cents || 0; if (c.weekly_budget_cents) t.funded++; }
       if (c.area === "marketing") { t.leads7 += Number(k.leads7 || 0); t.leads28 += Number(k.leads28 || 0); t.book28 += Number(k.bookings28 || 0); t.rev28 += Number(k.revenue28_cents || 0); }
-      t.spend28 += Number(k.spend28_cents || 0); t.apps28 += Number(ex.applicants || 0);
+      var sp = (S.spend || {})[c.key]; // 2531: the board's spend (stream, Lead spend, This week log) when it is there
+      t.spend28 += sp ? Number(sp.spend28_cents || 0) : Number(k.spend28_cents || 0); t.apps28 += Number(ex.applicants || 0);
     });
     return t;
   }
@@ -556,10 +573,15 @@
       tile("Leads · last 7 days", num(t.leads7), trend, spark(series(mk, "leads"), "Leads a week, last 12 weeks")) +
       tile("Booked · last 28 days", num(t.book28), "<small>website + tracked channels</small>", spark(series(mk, "bookings"), "Bookings a week, last 12 weeks")) +
       tile("Revenue · last 28 days", money(t.rev28), "<small>from booked visits</small>", spark(series(mk, "revenue_cents"), "Revenue a week, last 12 weeks")) +
-      tile("Cost per lead · 28 days", t.spend28 && t.leads28 ? money(t.spend28 / t.leads28) : "—", "<small>" + (t.spend28 ? money(t.spend28) + " spent" : "Spend feeds come next") + "</small>") +
+      tile("Cost per lead · 28 days", t.spend28 && t.leads28 ? money(t.spend28 / t.leads28) : "—", "<small>" + (t.spend28 ? money(t.spend28) + " spent" : "Spend feeds come next") + booksGap() + "</small>") +
       tile("Channels on", num(t.on), "<small>of " + S.chans.length + " · " + t.mOn + " marketing · " + t.hOn + " hiring</small>");
     renderCounts();
     if (S.tab === "overview" && !S.mixing) { var pane = document.querySelector('[data-pane="overview"]'); if (pane && pane.firstChild) refreshOverviewCharts(); }
+  }
+  // 2531: the books' advertising (account 6000) next to what the channels claimed. The gap is spend no channel has recorded yet.
+  function booksGap() {
+    var x = S.spendTotals; if (!x || !Number(x.books28_cents)) return "";
+    return " · books " + money(x.books28_cents) + (Number(x.unclaimed28_cents) ? ", " + money(x.unclaimed28_cents) + " not on a channel" : "");
   }
   function renderCounts() {
     var cnt = function (a) { var all = S.chans.filter(function (c) { return c.area === a; }); return all.filter(function (c) { return c.enabled; }).length + "/" + all.length; };
@@ -582,6 +604,7 @@
     else if (S.tab === "week" && window.FieldWeekTab) window.FieldWeekTab.render(pane, { sb: api.sb, demo: DEMO, canEdit: S.canEdit });
     else if (S.tab === "controls" && window.ControlBoardTab) window.ControlBoardTab.render(pane, { sb: api.sb, demo: DEMO, canEdit: S.canEdit });
     else if (S.tab === "backoffice" && window.BackOfficeTab) window.BackOfficeTab.render(pane, { sb: api.sb, demo: DEMO, canEdit: S.canEdit });
+    else if (S.tab === "comms" && window.CommsTab) window.CommsTab.render(pane, { sb: api.sb, demo: DEMO, canEdit: S.canEdit, chans: S.chans });
     else if (S.tab === "log") renderLog(pane);
   }
 
@@ -670,11 +693,25 @@
   // 2490 profile: status, who runs it, what the dial means, budget vs spend (28 days). Empty until marketing_channel_board() is applied.
   var P_STATUS = { live: "Live", built_off: "Built, off", partly_built: "Partly built", idea: "Idea", retired: "Retired" };
   var P_RUNNER = { field_agent: "field agents (offered)", crew: "crews", va: "VA", manager: "a manager", mac: "the Mac", emily: "Emily", jack: "Jack" };
+  var P_BACKEND = { mac_gated: "Mac job (stops when off)", mac_own_switch: "Mac job (own setting)", app_switch: "App switch", web_flag: "Website flag",
+                    always_on: "Always on (report only)", weekly_command: "Weekly command", fallback_command: "Weekly command", retired: "Retired" };
+  var P_NEEDS = { jack: "you", key: "an account or key", hardware: "hardware", mac: "a Mac change" };
   function profileRow(c) {
-    var b = (S.board || {})[c.key]; if (!b || !b.status) return "";
-    var money28 = b.budget28_cents || b.spent28_cents ? " · 28 days: spent " + money(b.spent28_cents) + (b.budget28_cents ? " of " + money(b.budget28_cents) + " budget" : "") : "";
-    return '<div class="ch-prof"><span class="ch-st st-' + esc(b.status) + '">' + esc(P_STATUS[b.status] || b.status) + "</span> Run by " + esc(P_RUNNER[b.runner] || b.runner) + esc(money28) +
-      (b.dial_meaning ? '<div class="ch-dialm">' + esc(b.dial_meaning) + "</div>" : "") + (b.gaps ? '<div class="ch-dialm">Gap: ' + esc(b.gaps) + "</div>" : "") + "</div>";
+    var b = (S.board || {})[c.key], sp = (S.spend || {})[c.key];
+    if ((!b || !b.status) && !sp) return "";
+    var money28 = sp ? "" : b.budget28_cents || b.spent28_cents ? " · 28 days: spent " + money(b.spent28_cents) + (b.budget28_cents ? " of " + money(b.budget28_cents) + " budget" : "") : "";
+    return '<div class="ch-prof">' + (b && b.status ? '<span class="ch-st st-' + esc(b.status) + '">' + esc(P_STATUS[b.status] || b.status) + "</span> Run by " + esc(P_RUNNER[b.runner] || b.runner) + esc(money28) : "") +
+      spendLine(sp) + (sp && sp.backend ? '<div class="ch-dialm">Obeys: <b>' + esc(P_BACKEND[sp.backend] || sp.backend) + "</b> · " + esc(sp.obeys_switch) +
+        (sp.needs && sp.needs.length ? " · needs " + esc(sp.needs.map(function (n) { return P_NEEDS[n] || n; }).join(", ")) : "") + "</div>" : "") +
+      (b && b.dial_meaning ? '<div class="ch-dialm">' + esc(b.dial_meaning) + "</div>" : "") + (b && b.gaps ? '<div class="ch-dialm">Gap: ' + esc(b.gaps) + "</div>" : "") + "</div>";
+  }
+  // 2531: spend in the last 7 days against the weekly budget and in the last 28 days against 4 weeks of it. Over = amber, never red.
+  function spendLine(sp) {
+    if (!sp) return "";
+    var wk = Number(sp.weekly_budget_cents || 0), s7 = Number(sp.spend7_cents || 0), s28 = Number(sp.spend28_cents || 0), b28 = Number(sp.budget28_cents || 0);
+    if (!wk && !s7 && !s28) return '<div class="ch-dialm ch-spend">Spend: none recorded, no budget set</div>';
+    function part(label, s, b, over) { return label + ' <b class="num' + (over ? " ch-over" : "") + '">' + money(s) + "</b>" + (b ? " of " + money(b) : " (no budget)"); }
+    return '<div class="ch-dialm ch-spend">' + part("7 days", s7, wk, sp.over7) + " · " + part("28 days", s28, b28, sp.over28) + "</div>";
   }
 
   function trendRow(c) {
