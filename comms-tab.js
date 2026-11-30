@@ -8,6 +8,9 @@
      Twilio          the numbers, what each is for, health (messaging_health: test mode, dead test phone, errors), STOP log. No keys.
      Machines        the two phones, the image runner and the pen plotter (mac-machines session). Reads mac_machines_board() (2520) once it
                      is applied; until then each shows "not connected". Read only here: "Run now" stays with the mac-machines screens.
+     Mac jobs        (under Machines) the 23 Mac jobs that obey their channel since 2620 (bridge-os channel_gate): on/off, level, this week's
+                     units against the level's target, spend against the weekly budget, last status. Reads mac_channel_jobs_board(); empty until
+                     the Mac reports (setting channel_jobs_bridge_on there). Read only: the channel's switch, level and budget are the controls.
      Inbox           read-only list of inbound texts, emails, cold-email replies and platform leads; handling stays in the app's Inbox.
    Customer-facing words are Jack's. Every text and email still goes through the outbox, test mode and the existing guards. */
 (function () {
@@ -37,6 +40,7 @@
       board: function () { return sb.rpc("comms_board").then(ok); },
       twilio: function () { return sb.rpc("comms_twilio_board").then(ok); },
       machines: function () { return sb.rpc("mac_machines_board").then(function (r) { return r.error ? null : r.data; }); },
+      macJobs: function () { return sb.rpc("mac_channel_jobs_board").then(function (r) { return r.error ? null : r.data; }); },
       inbox: function (ch) { return sb.rpc("comms_inbox", { p_channel: ch || null, p_days: 14, p_limit: 200 }).then(ok); },
       draft: function (a) { return sb.rpc("save_comms_draft", a).then(ok); },
       decide: function (id, yes) { return sb.rpc("decide_comms_draft", { p_id: id, p_approve: yes }).then(ok); },
@@ -178,7 +182,25 @@
               (w.mac_switch ? " · Mac switch " + (w.mac_switch_on == null ? "not reported" : w.mac_switch_on ? "on" : "off") : "") +
               (w.last_status ? " · " + esc(MSTATUS[w.last_status] || w.last_status) : "");
           }).join("<br>") + "</div>" : "") + "</div>"; }).join("") +
-      '<p class="note">Read only. The Mac switches for these workflows are on the Control board (Levers).</p></div>';
+      '<p class="note">Read only. The Mac switches for these workflows are on the Control board (Levers).</p></div>' + macJobsHtml();
+  }
+
+  // 2620: every Mac job that asks its channel before it runs. The channel's switch, level and budget (Marketing tab) are its controls.
+  function macJobsHtml() {
+    var rows = Array.isArray(S.macJobs) ? S.macJobs : null;
+    if (!rows) return '<div class="card pad"><div class="hd"><h3>Mac jobs</h3></div><p class="note">Not connected yet (migration 2620).</p></div>';
+    var reported = rows.reduce(function (a, r) { return r.reported_at && (!a || r.reported_at > a) ? r.reported_at : a; }, null);
+    return '<div class="card pad"><div class="hd"><h3>Mac jobs</h3><span class="sub">' + rows.length + (rows.length === 1 ? " job follows its" : " jobs follow their") + " channel's switch, level and budget. " +
+      (reported ? "Last report " + esc(when(reported)) + "." : "No report from the Mac yet.") + "</span></div>" +
+      rows.map(function (r) {
+        var bits = [r.enabled ? "on · level " + r.level : "off",
+                    r.units_target_week ? (r.units_week || 0) + " of " + r.units_target_week + " " + esc(r.unit || "") + " this week" : (r.units_week ? r.units_week + " " + esc(r.unit || "") + " this week" : ""),
+                    r.spend_week_cents || r.weekly_budget_cents ? money(r.spend_week_cents) + (r.weekly_budget_cents ? " of " + money(r.weekly_budget_cents) : "") + " spent" : "",
+                    (r.mac_switches || []).length ? "also needs Mac setting " + esc(r.mac_switches.join(" + ")) : "",
+                    r.last_status ? "last: " + esc(MSTATUS[r.last_status] || r.last_status) + (r.last_at ? " " + esc(when(r.last_at)) : "") : ""].filter(Boolean);
+        return '<div class="cm-step"><div class="cm-lbl">' + esc(r.label) + ' <span class="note">' + esc(r.channel_name || r.channel_key) + "</span> " +
+          pill(!!r.enabled, "on", "off") + '</div><div class="cm-body">' + bits.join(" · ") + (r.last_note ? '<br><small>' + esc(r.last_note) + "</small>" : "") + "</div></div>";
+      }).join("") + '<p class="note">Read only. Change a job by changing its channel (switch, level, budget) on the Marketing tab.</p></div>';
   }
 
   function inboxHtml() {
@@ -230,7 +252,9 @@
 
   function load(pane, opts) {
     var A = S.api; render(pane, opts);
-    var p = S.sub === "machines" ? (S.machines !== undefined ? null : A.machines().then(function (m) { S.machines = m; }, function () { S.machines = null; }))
+    var p = S.sub === "machines" ? (S.machines !== undefined ? null : Promise.all([
+          A.machines().then(function (m) { S.machines = m; }, function () { S.machines = null; }),
+          A.macJobs().then(function (j) { S.macJobs = j; }, function () { S.macJobs = null; })]))
       : S.sub === "twilio" ? (S.twilio ? null : A.twilio().then(function (t) { S.twilio = t; }))
       : S.sub === "inbox" ? (S.inbox ? null : A.inbox(S.ifilter).then(function (r) { S.inbox = r || []; }))
       : (S.board ? null : A.board().then(function (b) { S.board = b; }));
@@ -280,7 +304,10 @@
       draft: function (a) { drafts.unshift({ id: "d" + drafts.length, kind: a.p_kind, ref: a.p_ref, step: a.p_step, field: a.p_field, was: "", text: a.p_text, note: a.p_note, status: "draft", at: new Date().toISOString() }); return d("ok"); },
       decide: function (id, yes) { drafts.forEach(function (x) { if (x.id === id) { x.status = yes ? "approved" : "rejected"; x.applied = yes ? "Approved (demo)." : ""; } }); return d({}); },
       pause: function () { return d("Paused (demo)."); },
-      machines: function () { return d(null); }
+      machines: function () { return d(null); },
+      macJobs: function () { return d([{ job: "neighbor_cards", channel_key: "neighbor_cards", channel_name: "Neighbor cards", label: "Neighbor postcards after each job (4 PM card)", unit: "cards",
+        enabled: true, level: 100, weekly_budget_cents: 14000, units_target_week: 200, units_week: 36, spend_week_cents: 2520, mac_switches: ["neighbor_on"], last_status: "awaiting_approval",
+        last_note: "card for 12 neighbor postcards", last_at: new Date().toISOString(), reported_at: new Date().toISOString() }]); }
     };
   }
 
