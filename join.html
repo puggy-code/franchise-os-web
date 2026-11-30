@@ -7,7 +7,7 @@
 <!--
   Public sign-up for field marketing (2026-10-13; migration 0265, FIELD-SIGNUP.md). Posts to the public-signup function, which only records the
   request and tells a manager. Wording is deliberate: field marketing is independent work that is OFFERED, never assigned (V1-SCOPE.md §9;
-  START-HERE §4), and no pay is promised here while the attorney reviews the 1099 classification. English only (public page).
+  START-HERE §4), and the attorney approved the wording (2026-11-23, #2073); pay is still not promised on this page. English only (public page).
 -->
 <style>
   :root { --brand: #0A47A8; --ink: #10151E; --muted: #5E6776; --bg: #F4F5F7; }
@@ -39,7 +39,8 @@
     </ul>
     <p style="margin-top:10px">You pick the work you want; nobody is scheduled or assigned. Leave your details and someone from our team will reach out about what is open near you.</p>
   </div>
-  <div class="card" id="form">
+  <div class="card" data-channel-off="careers_page" hidden><p>We are not taking applications right now. Please check back soon.</p></div>
+  <div class="card" id="form" data-channel-hide="careers_page">
     <h2>Tell us about you</h2>
     <label for="n">Name</label><input id="n" autocomplete="name">
     <div class="row"><div><label for="p">Mobile phone</label><input id="p" type="tel" autocomplete="tel" inputmode="tel"></div>
@@ -71,6 +72,29 @@
       .then(function () { document.getElementById('form').innerHTML = '<h2>Thank you!</h2><p class="ok">We have your details. Someone from our team will reach out about what is open near you.</p>'; })
       .catch(function () { b.disabled = false; note.className = 'err'; note.textContent = 'That did not send. Please check your phone number and try again.'; });
   };
+})();
+</script>
+<script>
+// Channel Control switches on the public pages (2026-11-30, docs/LAUNCH-DRY-RUN-2027-01-01.md). site/site.js (locked) already shows a
+// [data-channel="key"] element only while that switch is ON (used for the promo strip: nothing shows unless Jack turns it on). This adds
+// the two other cases the website switches need, from the same public GET (key / on / level only, no key needed):
+//   data-channel-hide="key"   stays as it is unless the switch is OFF, then it is removed from view (menu links, the gift card form,
+//                             the job application form). No answer = no change, so a slow or failed call never hides the page.
+//   data-channel-off="key"    hidden in the markup; shown only while the switch is OFF (the "not available right now" note).
+// Inlined by scripts/build-site.cjs on every page, and copied into web/apply.html and web/join.html.
+(function () {
+  var els = document.querySelectorAll('[data-channel-hide],[data-channel-off]');
+  if (!els.length || !window.fetch) return;
+  fetch('https://isbhlmihbibdnajvicrj.supabase.co/functions/v1/channel-control-sync?org_slug=two-hour-maids')
+    .then(function (r) { return r.ok ? r.json() : null; }).then(function (d) {
+      var f = (d && d.flags) || {};
+      Array.prototype.forEach.call(els, function (el) {
+        var k = el.getAttribute('data-channel-hide');
+        if (k) { if (f[k] && f[k].on === false) el.style.display = 'none'; return; }
+        var x = f[el.getAttribute('data-channel-off')];
+        el.hidden = !(x && x.on === false);
+      });
+    }).catch(function () {});
 })();
 </script>
 </body>
