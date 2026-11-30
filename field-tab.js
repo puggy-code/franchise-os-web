@@ -1,0 +1,194 @@
+/* Field tab for Channel Control (2026-11-30, Jack: "all of the previous data ... gas stations, specific yard sign intersections, flyer routes
+   ... into this one centralized web app, and then ... a similar screen on the phone app"). The phone twin is app/(app)/field-hub.tsx; both
+   read the same live tables and functions, so a change made in one shows in the other on refresh. No new migration.
+     field_wording + field_approve_wording(id)      (0911/0915) owner approves the offer wording; gig agreement and commission plan are
+                                                    marked pending attorney, and the button says so before it approves
+     field_channel_offers_week()                    (2540) this week's offers per channel, with the price rules
+     set_field_channel_offer_rule(...)              (2540) owner only: the flat price per unit, and whether it is final
+     marketing_tasks / marketing_routes             (0027, 0030/0031, 0351) gas stations, yard-sign spots, churches, boards, events
+     flyer_route_plans                              (0523/0524/0631) the newspaper-tube flyer routes
+     community_board_locations                      (0289) boards
+     profiles, field_signups, field_channel_lines   1099 agents and W-2 specialists, sign-ups, pay lines
+   Calibration: a price shown per hour at a pace. PACE and the two reference rates are the same as src/lib/fieldHub.ts (a test checks).
+   Work is OFFERED, never assigned: nothing here names a person on a task. Owner writes; managers read. */
+(function () {
+  var PACE = { yard_signs: [3, "jack"], hiring_signs: [3, "jack"], community_boards: [4, "assumed"], packet_drops: [6, "assumed"], walk_ins: [6, "assumed"], events: [0.25, "assumed"] };
+  var MIN_WAGE_CENTS = 1637, SPECIALIST_CENTS = 2137;
+  var PLACE = { gas_station_sticker: "Gas stations", yard_sign: "Yard-sign spots", business_drop: "Churches and businesses", community_board: "Community boards", event: "Events", newspaper_box: "Flyer stops" };
+  var S = { d: null, err: "", open: null, msg: "" };
+
+  function esc(s) { return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); }
+  function usd(c, d) { return c == null ? "—" : "$" + (c / 100).toFixed(d == null ? 2 : d); }
+  function hourly(key, cents) { var p = PACE[key]; return p && cents > 0 ? Math.round(cents * p[0]) : null; }
+  function priceFor(key, target) { var p = PACE[key]; return p ? Math.ceil(target / p[0] / 25) * 25 : null; }
+  function calib(key, cents) {
+    if (!(cents > 0)) return ["No price yet", "fh-warn"];
+    var h = hourly(key, cents);
+    if (h == null) return ["Paid at the route rate", ""];
+    if (h < MIN_WAGE_CENTS) return ["Below the $16.37 city minimum an hour", "fh-warn"];
+    if (h < SPECIALIST_CENTS) return ["Between minimum and $21.37", ""];
+    return ["At or above $21.37 an hour", "fh-ok"];
+  }
+  function mapLink(lat, lng) { return lat == null || lng == null ? "" : ' <a target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query=' + lat.toFixed(6) + "," + lng.toFixed(6) + '">map</a>'; }
+
+  function load(sb) {
+    var since = new Date(Date.now() - 30 * 864e5).toISOString().slice(0, 10);
+    function q(p) { return p.then(function (r) { return r.error ? { error: r.error.message, data: null } : { data: r.data }; }, function (e) { return { error: String(e), data: null }; }); }
+    return Promise.all([
+      q(sb.from("field_wording").select("id,key,status,version,title,body_en").order("key")),
+      q(sb.rpc("field_channel_offers_week")),
+      q(sb.from("marketing_tasks").select("id,type,label,target_lat,target_lng,lat,lng,completed_at,route:marketing_routes(name,status)").neq("type", "sign_inspection").limit(5000)),
+      q(sb.from("flyer_route_plans").select("route_code,city,neighborhood,estimated_stops,status,center_lat,center_lng,summary_line").order("priority_rank")),
+      q(sb.from("community_board_locations").select("name,address,zip,kind,lat,lng,permission_status,cards_up")),
+      q(sb.from("profiles").select("id,full_name,role,worker_type,is_active").in("role", ["field_marketer", "field_specialist"])),
+      q(sb.from("field_signups").select("full_name,zip,availability,has_car,status,created_at").order("created_at", { ascending: false }).limit(50)),
+      q(sb.from("field_channel_lines").select("channel_key,amount_cents,units,state,earned_on").gte("earned_on", since))
+    ]).then(function (r) {
+      return { wording: r[0], week: r[1], tasks: r[2], flyers: r[3], boards: r[4], people: r[5], signups: r[6], lines: r[7] };
+    });
+  }
+
+  function decisions(d, canEdit) {
+    var h = ['<section class="fh-sec"><h3>Decisions for Jack</h3>'];
+    var w = (d.wording.data || []);
+    if (d.wording.error) h.push('<p class="fh-sub">Wording not readable: ' + esc(d.wording.error) + "</p>");
+    h.push('<table class="fh-t"><tr><th>Wording</th><th>Status</th><th></th></tr>');
+    w.forEach(function (r) {
+      var attorney = /pending attorney|attorney to complete|counsel/i.test(r.body_en || "");
+      h.push("<tr><td><b>" + esc(r.title || r.key) + '</b><div class="fh-sub">' + esc((r.body_en || "").slice(0, 220)) + "</div></td><td>" +
+        (r.status === "approved" ? '<span class="fh-pill fh-ok">approved</span>' : '<span class="fh-pill fh-warn">' + (attorney ? "pending attorney" : "pending") + "</span>") +
+        "</td><td>" + (canEdit && r.status !== "approved" ? '<button class="fh-btn" data-approve="' + esc(r.id) + '" data-attorney="' + (attorney ? 1 : 0) + '" data-name="' + esc(r.title || r.key) + '">Approve</button>' : "") + "</td></tr>");
+    });
+    h.push("</table>");
+    var rules = (d.week.data || []);
+    if (d.week.error) h.push('<p class="fh-sub">Offer prices not readable: ' + esc(d.week.error) + "</p>");
+    h.push('<h4>Prices: one flat price per unit, set by you</h4><table class="fh-t"><tr><th>Channel</th><th>Price a unit</th><th>Pace</th><th>Per hour</th><th>Calibration</th><th>Reaches $16.37 / $21.37 at</th><th>Final</th></tr>');
+    rules.forEach(function (r) {
+      if (r.mode !== "generate") { h.push("<tr><td>" + esc(r.name) + '</td><td colspan="6" class="fh-sub">Paid at each route\'s own rate (set on the route).</td></tr>'); return; }
+      var p = PACE[r.key], c = calib(r.key, r.unit_price_cents);
+      h.push("<tr><td>" + esc(r.name) + "</td><td>" + (canEdit ? '$<input class="fh-in" data-price="' + esc(r.key) + '" value="' + (r.unit_price_cents != null ? (r.unit_price_cents / 100).toFixed(2) : "") + '">' : usd(r.unit_price_cents)) + "</td><td>" +
+        (p ? (p[0] >= 1 ? p[0] + "/hr" : "1 per " + Math.round(1 / p[0]) + " hr") + " (" + (p[1] === "jack" ? "your target" : "assumed") + ")" : "—") + '</td><td class="fh-r">' + usd(hourly(r.key, r.unit_price_cents)) +
+        '</td><td><span class="fh-pill ' + c[1] + '">' + esc(c[0]) + "</span></td><td>" + usd(priceFor(r.key, MIN_WAGE_CENTS)) + " / " + usd(priceFor(r.key, SPECIALIST_CENTS)) + "</td><td>" +
+        (canEdit ? '<input type="checkbox" data-final="' + esc(r.key) + '"' + (r.price_is_draft ? "" : " checked") + ">" : (r.price_is_draft ? "draft" : "final")) + "</td></tr>");
+    });
+    h.push("</table>");
+    if (canEdit) h.push('<p><button class="fh-btn" id="fh-save">Save prices</button> <span class="fh-sub" id="fh-msg">' + esc(S.msg) + "</span></p>");
+    h.push('<p class="fh-sub">Per hour = price × pace. Yard and hiring signs use your 3-an-hour target (FIELD-PAY-TIERS.md); the other paces are assumptions. 1099 agents use their own car and time, so this is a reference, not wage law. Offers stop at the weekly budget.</p></section>');
+    return h.join("");
+  }
+
+  function places(d) {
+    var tasks = d.tasks.data || [], flyers = d.flyers.data || [], boards = d.boards.data || [];
+    var by = {};
+    tasks.forEach(function (t) { (by[t.type] = by[t.type] || []).push(t); });
+    var tiles = [];
+    Object.keys(PLACE).forEach(function (k) { if (by[k] && by[k].length) tiles.push({ k: k, label: PLACE[k], n: by[k].length, done: by[k].filter(function (t) { return t.completed_at; }).length }); });
+    tiles.push({ k: "_flyer", label: "Newspaper-tube flyer routes", n: flyers.length, done: flyers.filter(function (f) { return f.status === "done" || f.status === "completed"; }).length });
+    tiles.push({ k: "_boards", label: "Community board locations", n: boards.length, done: boards.filter(function (b) { return (b.cards_up || 0) > 0; }).length });
+    var h = ['<section class="fh-sec"><h3>Where the team works</h3><div class="fh-tiles">'];
+    tiles.forEach(function (t) { h.push('<button class="fh-tile' + (S.open === t.k ? " is-on" : "") + '" data-open="' + t.k + '"><b>' + t.n.toLocaleString("en-US") + "</b>" + esc(t.label) + '<span class="fh-sub">' + t.done + " done</span></button>"); });
+    h.push("</div>");
+    [d.tasks, d.flyers, d.boards].forEach(function (x) { if (x.error) h.push('<p class="fh-sub">Not readable: ' + esc(x.error) + "</p>"); });
+    if (S.open) {
+      h.push('<div class="fh-list"><table class="fh-t">');
+      if (S.open === "_flyer") {
+        h.push("<tr><th>Route</th><th>City</th><th>Stops</th><th>Status</th></tr>");
+        flyers.forEach(function (f) { h.push("<tr><td>" + esc(f.route_code) + '<div class="fh-sub">' + esc(f.summary_line || f.neighborhood || "") + "</div></td><td>" + esc(f.city) + '</td><td class="fh-r">' + (f.estimated_stops || 0) + "</td><td>" + esc(f.status) + mapLink(f.center_lat, f.center_lng) + "</td></tr>"); });
+      } else if (S.open === "_boards") {
+        h.push("<tr><th>Board</th><th>ZIP</th><th>Permission</th><th>Cards up</th></tr>");
+        if (!boards.length) h.push('<tr><td colspan="4" class="fh-sub">No boards entered yet (Marketing › Community boards in the app).</td></tr>');
+        boards.forEach(function (b) { h.push("<tr><td>" + esc(b.name) + '<div class="fh-sub">' + esc(b.address || "") + "</div></td><td>" + esc(b.zip) + "</td><td>" + esc(b.permission_status) + mapLink(b.lat, b.lng) + '</td><td class="fh-r">' + (b.cards_up || 0) + "</td></tr>"); });
+      } else {
+        h.push("<tr><th>Place</th><th>Route</th><th>Done</th></tr>");
+        (by[S.open] || []).forEach(function (t) {
+          var lat = t.target_lat != null ? t.target_lat : t.lat, lng = t.target_lng != null ? t.target_lng : t.lng;
+          h.push("<tr><td>" + esc(t.label) + mapLink(lat, lng) + "</td><td>" + esc(t.route ? t.route.name : "") + '<div class="fh-sub">' + esc(t.route ? t.route.status : "") + "</div></td><td>" + (t.completed_at ? esc(String(t.completed_at).slice(0, 10)) : "") + "</td></tr>");
+        });
+      }
+      h.push("</table></div>");
+    }
+    h.push("</section>");
+    return h.join("");
+  }
+
+  function people(d) {
+    var ppl = d.people.data || [], su = d.signups.data || [], lines = d.lines.data || [];
+    var gig = ppl.filter(function (p) { return p.worker_type === "1099" || p.role === "field_marketer"; }), w2 = ppl.filter(function (p) { return p.role === "field_specialist"; });
+    var paid = lines.filter(function (l) { return l.state !== "void"; }).reduce(function (n, l) { return n + (l.amount_cents || 0); }, 0);
+    var held = lines.filter(function (l) { return l.state === "held"; }).length;
+    var h = ['<section class="fh-sec"><h3>People and pay</h3><div class="fh-tiles">',
+      '<div class="fh-tile"><b>' + gig.filter(function (p) { return p.is_active; }).length + "</b>1099 field agents (offers)</div>",
+      '<div class="fh-tile"><b>' + w2.filter(function (p) { return p.is_active; }).length + "</b>W-2 field specialists</div>",
+      '<div class="fh-tile"><b>' + su.filter(function (s) { return s.status !== "hired" && s.status !== "declined"; }).length + "</b>Sign-ups waiting</div>",
+      '<div class="fh-tile"><b>' + usd(paid, 0) + "</b>Pay lines, 30 days" + (held ? '<span class="fh-sub">' + held + " held for a look</span>" : "") + "</div></div>"];
+    if (ppl.length) {
+      h.push('<table class="fh-t"><tr><th>Name</th><th>Role</th><th>Active</th></tr>');
+      ppl.forEach(function (p) { h.push("<tr><td>" + esc(p.full_name) + "</td><td>" + (p.role === "field_specialist" ? "W-2 specialist" : "1099 agent (offers)") + "</td><td>" + (p.is_active ? "yes" : "no") + "</td></tr>"); });
+      h.push("</table>");
+    }
+    if (su.length) {
+      h.push('<h4>Sign-ups (web/join.html)</h4><table class="fh-t"><tr><th>Name</th><th>ZIP</th><th>Car</th><th>Status</th></tr>');
+      su.forEach(function (s) { h.push("<tr><td>" + esc(s.full_name) + "</td><td>" + esc(s.zip) + "</td><td>" + (s.has_car ? "yes" : "no") + "</td><td>" + esc(s.status) + "</td></tr>"); });
+      h.push("</table>");
+    }
+    h.push('<p class="fh-sub">A 1099 agent is added from a sign-up by a manager in the app (Admin › People). They then see offers on their Offers screen; there is no schedule, quota or tracking. A W-2 specialist goes through the employee journey.</p></section>');
+    return h.join("");
+  }
+
+  function render(pane, opts) {
+    if (S.err) { pane.innerHTML = '<p class="fh-sub">Could not load the Field hub: ' + esc(S.err) + "</p>"; return; }
+    if (!S.d) { pane.innerHTML = '<p class="fh-sub">Loading the field team…</p>'; return; }
+    pane.innerHTML = '<div class="fh"><p class="fh-sub">The same live data as the Field hub in the app. Work is offered, never assigned.</p>' +
+      decisions(S.d, opts.canEdit) + places(S.d) + people(S.d) + "</div>";
+    pane.querySelectorAll("[data-open]").forEach(function (b) { b.onclick = function () { var k = b.getAttribute("data-open"); S.open = S.open === k ? null : k; render(pane, opts); }; });
+    pane.querySelectorAll("[data-approve]").forEach(function (b) {
+      b.onclick = function () {
+        var att = b.getAttribute("data-attorney") === "1", nm = b.getAttribute("data-name");
+        if (!window.confirm(att ? nm + " is marked PENDING ATTORNEY. Approve it anyway, as the owner?" : "Approve " + nm + "? Offers will show their prices.")) return;
+        opts.sb.rpc("field_approve_wording", { p_id: b.getAttribute("data-approve") }).then(function (r) { S.msg = r.error ? "Not approved: " + r.error.message : "Approved."; refresh(pane, opts); });
+      };
+    });
+    var save = pane.querySelector("#fh-save");
+    if (save) save.onclick = function () {
+      var jobs = [];
+      pane.querySelectorAll("[data-price]").forEach(function (inp) {
+        var key = inp.getAttribute("data-price"), v = String(inp.value || "").replace(/[$,\s]/g, ""), fin = pane.querySelector('[data-final="' + key + '"]');
+        var row = (S.d.week.data || []).filter(function (r) { return r.key === key; })[0] || {};
+        var cents = v === "" ? null : Math.round(Number(v) * 100);
+        if (cents != null && !(cents >= 0 && cents <= 100000)) return;
+        var isFinal = !!(fin && fin.checked);
+        if (cents === row.unit_price_cents && isFinal === !row.price_is_draft) return;
+        jobs.push(opts.sb.rpc("set_field_channel_offer_rule", { p_key: key, p_unit_price_cents: cents, p_price_final: isFinal }));
+      });
+      if (!jobs.length) { S.msg = "Nothing changed."; render(pane, opts); return; }
+      S.msg = "Saving…"; render(pane, opts);
+      Promise.all(jobs).then(function (rs) { var bad = rs.filter(function (r) { return r.error; }); S.msg = bad.length ? "Not saved: " + bad[0].error.message : "Saved " + rs.length + " price" + (rs.length === 1 ? "" : "s") + "."; refresh(pane, opts); });
+    };
+  }
+
+  function refresh(pane, opts) { load(opts.sb).then(function (d) { S.d = d; S.err = ""; render(pane, opts); }, function (e) { S.err = String(e); render(pane, opts); }); }
+
+  function css() {
+    if (document.getElementById("fh-css")) return;
+    var s = document.createElement("style"); s.id = "fh-css";
+    s.textContent = ".fh-sec{background:#fff;border:1px solid #e3e7ee;border-radius:12px;margin:10px 0;padding:8px 14px 12px}.fh-sec h3{font-size:16px;margin:8px 0}.fh-sec h4{font-size:14px;margin:14px 0 6px}" +
+      ".fh-sub{color:#5E6776;font-size:12.5px}.fh-t{border-collapse:collapse;width:100%;font-size:13.5px}.fh-t th,.fh-t td{text-align:left;padding:6px;border-bottom:1px solid #f1f3f6;vertical-align:top}.fh-t th{color:#5E6776;font-size:12px}" +
+      ".fh-r{text-align:right!important;font-variant-numeric:tabular-nums}.fh-pill{border-radius:999px;padding:1px 8px;font-weight:700;font-size:12px;background:#eef2f8;color:#2b3a55;white-space:nowrap}.fh-warn{background:#fde9dc;color:#a2470d}.fh-ok{background:#e3f4ea;color:#1e7a46}" +
+      ".fh-btn{padding:6px 12px;border:1px solid #004AAD;color:#fff;background:#004AAD;border-radius:8px;cursor:pointer;font:inherit;font-size:13px}.fh-in{width:72px;border:1px solid #d5ddea;border-radius:8px;padding:4px 6px;font:inherit}" +
+      ".fh-tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px;margin:6px 0}.fh-tile{display:block;text-align:left;border:1px solid #e3e7ee;background:#fff;border-radius:10px;padding:10px;font:inherit;font-size:13px;cursor:pointer}" +
+      ".fh-tile b{display:block;font-size:22px}.fh-tile.is-on{border-color:#004AAD;background:#eef4fc}.fh-tile .fh-sub{display:block}.fh-list{max-height:460px;overflow:auto;border:1px solid #f1f3f6;border-radius:8px}" +
+      "@media(max-width:700px){.fh-t{font-size:12.5px}}";
+    document.head.appendChild(s);
+  }
+
+  window.FieldTab = {
+    // exposed for the test: the calibration must match src/lib/fieldHub.ts
+    _calc: { PACE: PACE, MIN_WAGE_CENTS: MIN_WAGE_CENTS, SPECIALIST_CENTS: SPECIALIST_CENTS, hourly: hourly, priceFor: priceFor },
+    render: function (pane, opts) {
+      css();
+      if (opts.demo) { pane.innerHTML = '<p class="fh-sub">The Field hub reads live data; it has no demo.</p>'; return; }
+      render(pane, opts);
+      refresh(pane, opts);
+    }
+  };
+})();
