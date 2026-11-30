@@ -9,13 +9,31 @@
      flyer_route_plans                              (0523/0524/0631) the newspaper-tube flyer routes
      community_board_locations                      (0289) boards
      profiles, field_signups, field_channel_lines   1099 agents and W-2 specialists, sign-ups, pay lines
+     field_agent_checklist() / field_agent_start_paperwork() / field_agent_approve()   (2611) the 1099 agent paperwork checklist, the same rows
+                                                    as the phone Field hub's Onboarding (src/lib/fieldOnboarding.ts; ONB mirrors STEPS and nextAction, a test checks)
    Calibration: a price shown per hour at a pace. PACE and the two reference rates are the same as src/lib/fieldHub.ts (a test checks).
    Work is OFFERED, never assigned: nothing here names a person on a task. Owner writes; managers read. */
 (function () {
   var PACE = { yard_signs: [3, "jack"], hiring_signs: [3, "jack"], community_boards: [4, "assumed"], packet_drops: [6, "assumed"], walk_ins: [6, "assumed"], events: [0.25, "assumed"] };
   var MIN_WAGE_CENTS = 1637, SPECIALIST_CENTS = 2137;
   var PLACE = { gas_station_sticker: "Gas stations", yard_sign: "Yard-sign spots", business_drop: "Churches and businesses", community_board: "Community boards", event: "Events", newspaper_box: "Flyer stops" };
-  var S = { d: null, err: "", open: null, msg: "" };
+  var S = { d: null, err: "", open: null, msg: "", link: null };
+  // Onboarding checklist (2611): same columns and next step as src/lib/fieldOnboarding.ts.
+  var ONB = {
+    STEPS: [["link", "Paperwork link"], ["business", "Details"], ["w9", "W-9 + last 4"], ["delivery", "1099 delivery"], ["agreement", "Agreement"], ["insurance", "Insurance"], ["account", "Account"], ["approved", "Approved"]],
+    stepText: function (v) {
+      return v === "done" ? ["done", "fh-ok"] : v === "email" ? ["email", "fh-ok"] : v === "paper" ? ["paper", "fh-ok"] : v === "sent" ? ["sent", "fh-ok"] :
+        v === "pending_attorney" ? ["pending attorney", "fh-warn"] : v === "expired" ? ["expired", "fh-warn"] : v === "optional" ? ["optional", ""] : ["to do", ""];
+    },
+    nextAction: function (r) {
+      if (r.ready) return "ready";
+      if (!r.contractor_id) return r.link === "sent" ? "resend" : "start";
+      if (r.approved !== "done") return r.account === "done" || r.profile_id ? "approve" : "make_account";
+      if (r.agreement !== "done") return "sign";
+      return "wait";
+    },
+    LABEL: { start: "Start paperwork", resend: "New link", approve: "Approve", make_account: "Make account, then approve", sign: "Agent signs in the app", ready: "Ready", wait: "Waiting" }
+  };
 
   function esc(s) { return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); }
   function usd(c, d) { return c == null ? "—" : "$" + (c / 100).toFixed(d == null ? 2 : d); }
@@ -42,9 +60,10 @@
       q(sb.from("community_board_locations").select("name,address,zip,kind,lat,lng,permission_status,cards_up")),
       q(sb.from("profiles").select("id,full_name,role,worker_type,is_active").in("role", ["field_marketer", "field_specialist"])),
       q(sb.from("field_signups").select("full_name,zip,availability,has_car,status,created_at").order("created_at", { ascending: false }).limit(50)),
-      q(sb.from("field_channel_lines").select("channel_key,amount_cents,units,state,earned_on").gte("earned_on", since))
+      q(sb.from("field_channel_lines").select("channel_key,amount_cents,units,state,earned_on").gte("earned_on", since)),
+      q(sb.rpc("field_agent_checklist"))
     ]).then(function (r) {
-      return { wording: r[0], week: r[1], tasks: r[2], flyers: r[3], boards: r[4], people: r[5], signups: r[6], lines: r[7] };
+      return { wording: r[0], week: r[1], tasks: r[2], flyers: r[3], boards: r[4], people: r[5], signups: r[6], lines: r[7], onb: r[8] };
     });
   }
 
@@ -131,7 +150,36 @@
       su.forEach(function (s) { h.push("<tr><td>" + esc(s.full_name) + "</td><td>" + esc(s.zip) + "</td><td>" + (s.has_car ? "yes" : "no") + "</td><td>" + esc(s.status) + "</td></tr>"); });
       h.push("</table>");
     }
-    h.push('<p class="fh-sub">A 1099 agent is added from a sign-up by a manager in the app (Admin › People). They then see offers on their Offers screen; there is no schedule, quota or tracking. A W-2 specialist goes through the employee journey.</p></section>');
+    h.push(onboarding(d));
+    h.push('<p class="fh-sub">A 1099 agent comes from a sign-up: start the paperwork here or in the app (Field hub › Onboarding), hand the link over yourself, make their Field marketer account (Staff › Add, same phone), then approve. They see offers on their Offers screen and take or pass; there is no schedule, quota or tracking. A W-2 specialist goes through the employee journey.</p></section>');
+    return h.join("");
+  }
+
+  function onboarding(d) {
+    var c = d.onb.data, h = ['<h4>Onboarding (1099 agents)</h4>'];
+    if (d.onb.error || !c) { h.push('<p class="fh-sub">Checklist not readable yet' + (d.onb.error ? ": " + esc(d.onb.error) : "") + "</p>"); return h.join(""); }
+    var rows = c.agents || [];
+    h.push('<p class="fh-sub">' + rows.length + " on the way in · " + rows.filter(function (r) { return r.ready; }).length + " ready · paperwork gate <b>" + (c.gate_live ? "ON" : "OFF") + "</b>. " +
+      (c.agreement_approved_version ? "Agreement v" + c.agreement_approved_version + " is approved." : "The agreement is pending the attorney, so nobody can sign it yet.") + " While the gate is OFF, offers can be taken as today.</p>");
+    if (S.link) h.push('<div class="fh-sec" style="background:#eef4fc"><b>Paperwork link for ' + esc(S.link.name) + '</b> (shown once; hand it over yourself):<div><input class="fh-in" style="width:100%" readonly value="' + esc(S.link.link) + '"></div><div class="fh-sub">' + esc(S.link.note) + "</div></div>");
+    if (!rows.length) { h.push('<p class="fh-sub">Nobody on the way in.</p>'); return h.join(""); }
+    h.push('<div class="fh-list"><table class="fh-t"><tr><th>Agent</th>');
+    ONB.STEPS.forEach(function (s) { h.push("<th>" + esc(s[1]) + "</th>"); });
+    h.push("<th>Ready</th><th></th></tr>");
+    rows.forEach(function (r) {
+      var next = ONB.nextAction(r);
+      h.push("<tr><td><b>" + esc(r.name) + '</b><div class="fh-sub">' + esc(r.zip || "") + "</div></td>");
+      ONB.STEPS.forEach(function (s) {
+        var t = ONB.stepText(r[s[0]]);
+        h.push('<td><span class="fh-pill ' + t[1] + '">' + esc(t[0]) + "</span>" + (s[0] === "w9" && r.tin_last4 ? '<div class="fh-sub">··' + esc(r.tin_last4) + "</div>" : "") + "</td>");
+      });
+      h.push("<td>" + (r.ready ? '<span class="fh-pill fh-ok">ready</span>' : '<span class="fh-pill fh-warn">not yet</span>') + "</td><td>");
+      if (c.manager && (next === "start" || next === "resend")) h.push('<button class="fh-btn" data-onb-start="' + esc(r.key) + '">' + esc(ONB.LABEL[next]) + "</button>");
+      else if (c.manager && (next === "approve" || next === "make_account")) h.push('<button class="fh-btn" data-onb-approve="' + esc(r.key) + '">' + esc(ONB.LABEL[next]) + "</button>");
+      else h.push('<span class="fh-sub">' + esc(ONB.LABEL[next]) + "</span>");
+      h.push("</td></tr>");
+    });
+    h.push("</table></div>");
     return h.join("");
   }
 
@@ -146,6 +194,24 @@
         var att = b.getAttribute("data-attorney") === "1", nm = b.getAttribute("data-name");
         if (!window.confirm(att ? nm + " is marked PENDING ATTORNEY. Approve it anyway, as the owner?" : "Approve " + nm + "? Offers will show their prices.")) return;
         opts.sb.rpc("field_approve_wording", { p_id: b.getAttribute("data-approve") }).then(function (r) { S.msg = r.error ? "Not approved: " + r.error.message : "Approved."; refresh(pane, opts); });
+      };
+    });
+    function onbRow(key) { return ((S.d.onb.data || {}).agents || []).filter(function (r) { return r.key === key; })[0]; }
+    pane.querySelectorAll("[data-onb-start]").forEach(function (b) {
+      b.onclick = function () {
+        var r = onbRow(b.getAttribute("data-onb-start")); if (!r) return;
+        if (!window.confirm((r.link === "sent" ? "Make a new paperwork link for " : "Start paperwork for ") + r.name + "? The link is shown once; a new link cancels the old one. You hand it over yourself.")) return;
+        opts.sb.rpc("field_agent_start_paperwork", r.signup_id ? { p_signup: r.signup_id } : { p_profile: r.profile_id }).then(function (x) {
+          if (x.error) { S.msg = "Not started: " + x.error.message; S.link = null; } else { S.link = { name: r.name, link: x.data.link, note: x.data.note }; S.msg = ""; }
+          refresh(pane, opts);
+        });
+      };
+    });
+    pane.querySelectorAll("[data-onb-approve]").forEach(function (b) {
+      b.onclick = function () {
+        var r = onbRow(b.getAttribute("data-onb-approve")); if (!r || !r.contractor_id) return;
+        if (!window.confirm("Approve " + r.name + "? This links their Field marketer account (same phone) and approves the paperwork. They are Ready once the agreement is signed.")) return;
+        opts.sb.rpc("field_agent_approve", { p_contractor: r.contractor_id }).then(function (x) { if (x.error) window.alert("Not approved: " + x.error.message); refresh(pane, opts); });
       };
     });
     var save = pane.querySelector("#fh-save");
@@ -184,6 +250,8 @@
   window.FieldTab = {
     // exposed for the test: the calibration must match src/lib/fieldHub.ts
     _calc: { PACE: PACE, MIN_WAGE_CENTS: MIN_WAGE_CENTS, SPECIALIST_CENTS: SPECIALIST_CENTS, hourly: hourly, priceFor: priceFor },
+    // exposed for the test: the onboarding checklist must match src/lib/fieldOnboarding.ts
+    _onb: ONB,
     render: function (pane, opts) {
       css();
       if (opts.demo) { pane.innerHTML = '<p class="fh-sub">The Field hub reads live data; it has no demo.</p>'; return; }
