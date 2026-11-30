@@ -11,7 +11,8 @@
                                   from the dial by 2540 itself once its switch (field_channel_offers_live) is on. Nothing here assigns
                                   work to a person. Missing = "not connected".
    Three groups: "You control it here", "Runs by itself" (the switch is a report on purpose), "To be built: can't control yet".
-     send_channel_task() / channel_tasks_week()  (2532) a manager or VA channel's weekly command becomes a task in the VA queue
+     send_channel_task() / channel_tasks_week()  (2532; 2534 adds your own channels: an EOS to-do for the owner, read from
+                                  channel_task_runners()) a manager or VA channel's weekly command becomes a task in the VA queue
                                   (va_tasks) or the managers' EOS to-dos (eos_todos), once a week, only while the channel is on.
                                   Missing = the task path is listed as to be built.
    Owner + managers read and may send a task; only the owner can press Run now. */
@@ -57,10 +58,12 @@
       } else if (runner === "field_agent" && b.status !== "retired") {
         paths.push({ kind: "field", ready: false, todo: true, label: "Offer to field agents", detail: offersKnown ? "No offer rule for this channel yet (field channel offers covers 8 channels)." : "Field channel offers not connected." });
       }
-      if ((runner === "manager" || runner === "va") && b.status !== "retired") {
-        var whom = runner === "va" ? "the VA queue" : "the managers' EOS to-dos", t = tasks[b.key], on = b.enabled && b.level > 0;
+      if ((runner === "manager" || runner === "va" || runner === "jack") && b.status !== "retired") {
+        var whom = runner === "va" ? "the VA queue" : runner === "jack" ? "your EOS to-dos" : "the managers' EOS to-dos", t = tasks[b.key], on = b.enabled && b.level > 0;
         if (!tasksKnown) paths.push({ kind: "task", ready: false, todo: true, label: "Send this week's command as a task to " + whom,
           detail: "Not connected yet: needs migration 2532 (channel tasks)." });
+        else if (runner === "jack" && !input.ownerTasks) paths.push({ kind: "task", ready: false, todo: true, label: "Send this week's command as a task to " + whom,
+          detail: "Not connected yet: needs migration 2534 (tasks for your own channels)." });
         else if (!b.weekly_command && backend !== "fallback_command") paths.push({ kind: "task", ready: false, todo: true, label: "Send this week's command as a task to " + whom,
           detail: "This channel has no weekly command to send yet." });
         else paths.push({ kind: "task", ready: on, sendable: on && !t, label: "Send this week's command as a task to " + whom,
@@ -99,8 +102,10 @@
       sb.rpc("channel_levers_board").then(opt),
       sb.rpc("mac_machines_board").then(opt),
       sb.rpc("field_channel_offers_week").then(opt),
-      sb.rpc("channel_tasks_week").then(opt)
-    ]).then(function (r) { return { board: r[0], spend: r[1] || [], levers: r[2] || [], machines: r[3], offers: r[4], tasks: r[5] }; });
+      sb.rpc("channel_tasks_week").then(opt),
+      sb.rpc("channel_task_runners").then(opt)
+    ]).then(function (r) { return { board: r[0], spend: r[1] || [], levers: r[2] || [], machines: r[3], offers: r[4], tasks: r[5],
+                                     ownerTasks: Array.isArray(r[6]) && r[6].indexOf("jack") >= 0 }; });
   }
 
   // ------------------------------------------------------------------ render
@@ -205,7 +210,7 @@
       levers: [{ channel_key: "facility_postcards", lever_key: "postcard_run_on", kind: "mac_switch", label: "Daily postcard run", settable: true, state: "off" }],
       machines: [{ machine_key: "image_runner", label: "Image runner", online: false, workflows: [{ workflow: "postcards", label: "Facility postcards", channel_key: "facility_postcards", mac_switch: "postcard_run_on", mac_switch_on: false, units_week: 0, units_target_week: 140, unit: "cards" }] }],
       offers: [{ key: "yard_signs", unit_label: "Yard sign", switch_on: false, stopped: "Switch off (Field channel offers)", open_units: 0, taken_units: 0, done_units: 0 }],
-      tasks: []
+      tasks: [], ownerTasks: true
     };
   }
 
