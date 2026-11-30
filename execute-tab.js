@@ -64,7 +64,7 @@
         else if (!b.weekly_command && backend !== "fallback_command") paths.push({ kind: "task", ready: false, todo: true, label: "Send this week's command as a task to " + whom,
           detail: "This channel has no weekly command to send yet." });
         else paths.push({ kind: "task", ready: on, sendable: on && !t, label: "Send this week's command as a task to " + whom,
-          detail: t ? "Sent " + new Date(t.sent_at).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" }) + (t.assigned_name ? " to " + t.assigned_name : " (unassigned)") + " · " + t.state
+          detail: t ? "Sent " + new Date(t.sent_at).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" }) + (t.assigned_name ? " to " + t.assigned_name : " (unassigned)") + " · " + t.state + (t.title ? ' · "' + t.title + '"' : "")
                     : on ? "Not sent this week" : "Turn the channel on (level above 0) to send it" });
       }
       if (b.weekly_command || (backend === "fallback_command")) {
