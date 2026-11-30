@@ -11,6 +11,9 @@
      profiles, field_signups, field_channel_lines   1099 agents and W-2 specialists, sign-ups, pay lines
      field_agent_checklist() / field_agent_start_paperwork() / field_agent_approve()   (2611) the 1099 agent paperwork checklist, the same rows
                                                     as the phone Field hub's Onboarding (src/lib/fieldOnboarding.ts; ONB mirrors STEPS and nextAction, a test checks)
+     contractors_overview() + create-staff          (one step, 2026-11-30) "Approve and make account": the owner types a starting PIN, the Field
+                                                    marketer login is made from the paperwork's name and phone by the same create-staff function as
+                                                    Staff > Add, then field_agent_approve. View W-9 = a 5-minute signed link (people-uploads), as on Contractors.
    Calibration: a price shown per hour at a pace. PACE and the two reference rates are the same as src/lib/fieldHub.ts (a test checks).
    Work is OFFERED, never assigned: nothing here names a person on a task. Owner writes; managers read. */
 (function () {
@@ -32,7 +35,13 @@
       if (r.agreement !== "done") return "sign";
       return "wait";
     },
-    LABEL: { start: "Start paperwork", resend: "New link", approve: "Approve", make_account: "Make account, then approve", sign: "Agent signs in the app", ready: "Ready", wait: "Waiting" }
+    blocker: function (r) {
+      if (!r.contractor_id) return "Their paperwork is not in yet.";
+      if (r.w9 !== "done") return "A W-9 and the last four digits of the tax ID must be on file first.";
+      if (r.delivery !== "email" && r.delivery !== "paper") return "How their 1099 is delivered is not chosen yet.";
+      return null;
+    },
+    LABEL: { start: "Start paperwork", resend: "New link", approve: "Approve", make_account: "Approve and make account", sign: "Agent signs in the app", ready: "Ready", wait: "Waiting" }
   };
 
   function esc(s) { return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); }
@@ -130,7 +139,7 @@
     return h.join("");
   }
 
-  function people(d) {
+  function people(d, opts) {
     var ppl = d.people.data || [], su = d.signups.data || [], lines = d.lines.data || [];
     var gig = ppl.filter(function (p) { return p.worker_type === "1099" || p.role === "field_marketer"; }), w2 = ppl.filter(function (p) { return p.role === "field_specialist"; });
     var paid = lines.filter(function (l) { return l.state !== "void"; }).reduce(function (n, l) { return n + (l.amount_cents || 0); }, 0);
@@ -150,12 +159,12 @@
       su.forEach(function (s) { h.push("<tr><td>" + esc(s.full_name) + "</td><td>" + esc(s.zip) + "</td><td>" + (s.has_car ? "yes" : "no") + "</td><td>" + esc(s.status) + "</td></tr>"); });
       h.push("</table>");
     }
-    h.push(onboarding(d));
-    h.push('<p class="fh-sub">A 1099 agent comes from a sign-up: start the paperwork here or in the app (Field hub › Onboarding), hand the link over yourself, make their Field marketer account (Staff › Add, same phone), then approve. They see offers on their Offers screen and take or pass; there is no schedule, quota or tracking. A W-2 specialist goes through the employee journey.</p></section>');
+    h.push(onboarding(d, opts));
+    h.push('<p class="fh-sub">A 1099 agent comes from a sign-up: start the paperwork here or in the app (Field hub › Onboarding), hand the link over yourself, then tap Approve and make account (the owner; it makes their Field marketer login from the paperwork and approves). Making the login in Staff › Add and then tapping Approve still works. They see offers on their Offers screen and take or pass; there is no schedule, quota or tracking. A W-2 specialist goes through the employee journey.</p></section>');
     return h.join("");
   }
 
-  function onboarding(d) {
+  function onboarding(d, opts) {
     var c = d.onb.data, h = ['<h4>Onboarding (1099 agents)</h4>'];
     if (d.onb.error || !c) { h.push('<p class="fh-sub">Checklist not readable yet' + (d.onb.error ? ": " + esc(d.onb.error) : "") + "</p>"); return h.join(""); }
     var rows = c.agents || [];
@@ -175,8 +184,16 @@
       });
       h.push("<td>" + (r.ready ? '<span class="fh-pill fh-ok">ready</span>' : '<span class="fh-pill fh-warn">not yet</span>') + "</td><td>");
       if (c.manager && (next === "start" || next === "resend")) h.push('<button class="fh-btn" data-onb-start="' + esc(r.key) + '">' + esc(ONB.LABEL[next]) + "</button>");
-      else if (c.manager && (next === "approve" || next === "make_account")) h.push('<button class="fh-btn" data-onb-approve="' + esc(r.key) + '">' + esc(ONB.LABEL[next]) + "</button>");
+      else if (c.manager && next === "approve") h.push('<button class="fh-btn" data-onb-approve="' + esc(r.key) + '">' + esc(ONB.LABEL[next]) + "</button>");
+      else if (c.manager && next === "make_account") {
+        var why = ONB.blocker(r);
+        if (why) h.push('<span class="fh-sub">' + esc(why) + "</span>");
+        else if (!opts.canEdit) h.push('<span class="fh-sub">The owner taps Approve and make account (only the owner adds a Field marketer login).</span>');
+        else h.push('<input class="fh-in" inputmode="numeric" maxlength="4" placeholder="PIN" aria-label="Starting PIN for ' + esc(r.name) + '" data-onb-pin="' + esc(r.key) + '"> <button class="fh-btn" data-onb-make="' + esc(r.key) + '">' + esc(ONB.LABEL[next]) +
+          '</button><div class="fh-sub">Starting PIN you hand over, as in Staff › Add. Or make the login there and come back to Approve.</div>');
+      }
       else h.push('<span class="fh-sub">' + esc(ONB.LABEL[next]) + "</span>");
+      if (c.manager && r.contractor_id && r.w9 === "done") h.push('<div><a href="#" class="fh-sub" data-onb-w9="' + esc(r.key) + '">View W-9</a></div>');
       h.push("</td></tr>");
     });
     h.push("</table></div>");
@@ -187,7 +204,7 @@
     if (S.err) { pane.innerHTML = '<p class="fh-sub">Could not load the Field hub: ' + esc(S.err) + "</p>"; return; }
     if (!S.d) { pane.innerHTML = '<p class="fh-sub">Loading the field team…</p>'; return; }
     pane.innerHTML = '<div class="fh"><p class="fh-sub">The same live data as the Field hub in the app. Work is offered, never assigned.</p>' +
-      decisions(S.d, opts.canEdit) + places(S.d) + people(S.d) + "</div>";
+      decisions(S.d, opts.canEdit) + places(S.d) + people(S.d, opts) + "</div>";
     pane.querySelectorAll("[data-open]").forEach(function (b) { b.onclick = function () { var k = b.getAttribute("data-open"); S.open = S.open === k ? null : k; render(pane, opts); }; });
     pane.querySelectorAll("[data-approve]").forEach(function (b) {
       b.onclick = function () {
@@ -212,6 +229,49 @@
         var r = onbRow(b.getAttribute("data-onb-approve")); if (!r || !r.contractor_id) return;
         if (!window.confirm("Approve " + r.name + "? This links their Field marketer account (same phone) and approves the paperwork. They are Ready once the agreement is signed.")) return;
         opts.sb.rpc("field_agent_approve", { p_contractor: r.contractor_id }).then(function (x) { if (x.error) window.alert("Not approved: " + x.error.message); refresh(pane, opts); });
+      };
+    });
+    function paperwork(id) {
+      return opts.sb.rpc("contractors_overview", { p_year: null }).then(function (x) {
+        if (x.error) throw x.error;
+        var c = ((x.data || {}).contractors || []).filter(function (k) { return k.id === id; })[0];
+        if (!c) throw new Error("Field agent paperwork not found.");
+        return c;
+      });
+    }
+    pane.querySelectorAll("[data-onb-w9]").forEach(function (a) {
+      a.onclick = function (ev) {
+        ev.preventDefault();
+        var r = onbRow(a.getAttribute("data-onb-w9")); if (!r || !r.contractor_id) return;
+        var win = window.open("", "_blank"); // opened on the click so a popup blocker allows it; filled once the 5-minute link is made
+        paperwork(r.contractor_id).then(function (c) {
+          if (!c.w9_path) throw new Error("No W-9 file on their paperwork.");
+          return opts.sb.storage.from("people-uploads").createSignedUrl(c.w9_path, 300);
+        }).then(function (x) {
+          if (x.error || !x.data) throw x.error || new Error("Could not open that file.");
+          if (win) win.location = x.data.signedUrl; else window.location.assign(x.data.signedUrl);
+        }).catch(function (e) { if (win) win.close(); window.alert("Could not open the W-9: " + (e && e.message ? e.message : e)); });
+      };
+    });
+    pane.querySelectorAll("[data-onb-make]").forEach(function (b) {
+      b.onclick = function () {
+        var key = b.getAttribute("data-onb-make"), r = onbRow(key); if (!r || !r.contractor_id) return;
+        var why = ONB.blocker(r); if (why) { window.alert(why); return; }
+        var inp = pane.querySelector('[data-onb-pin="' + key.replace(/"/g, "") + '"]'), pin = String(inp ? inp.value : "").replace(/\D/g, "");
+        if (!/^\d{4}$/.test(pin)) { window.alert("Type a 4-digit starting PIN to hand over."); return; }
+        if (!window.confirm("Approve " + r.name + " and make their account? This makes a Field marketer (1099) login with the name and phone from their paperwork and starting PIN " + pin + ", then approves. Hand the PIN over yourself; nothing is texted.")) return;
+        b.disabled = true;
+        paperwork(r.contractor_id).then(function (c) {
+          // The same function and body as Staff > Add (src/lib/staff.ts createStaff); it refuses anyone but the owner for this role.
+          return opts.sb.functions.invoke("create-staff", { body: { full_name: String(c.contact_name || c.business_name || "").trim(), phone: String(c.phone || "").replace(/\D/g, ""), pin: pin, role: "field_marketer" } });
+        }).then(function (x) {
+          if (x.error) return Promise.resolve(x.error.context && x.error.context.json ? x.error.context.json() : null).catch(function () { return null; }).then(function (j) { throw new Error(j && j.error ? j.error : x.error.message); });
+          if (x.data && x.data.error) throw new Error(x.data.error);
+          return opts.sb.rpc("field_agent_approve", { p_contractor: r.contractor_id, p_profile: x.data.profile_id }).then(function (y) {
+            if (y.error) throw new Error("Their login was made, but approval did not go through: " + y.error.message + ". Tap Approve once that is fixed.");
+            window.alert(r.name + " approved. They sign in with their phone and PIN " + pin + " (hand it over yourself); they are Ready once the agreement is signed.");
+          });
+        }).catch(function (e) { window.alert("Not done: " + (e && e.message ? e.message : e)); }).then(function () { refresh(pane, opts); });
       };
     });
     var save = pane.querySelector("#fh-save");
