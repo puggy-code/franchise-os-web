@@ -388,6 +388,9 @@
       // 2531: spend in the last 7 and 28 days against the budget, and what actually obeys the switch (channel_backends). Optional until applied.
       spend: function () { return sb.rpc("channel_spend_board").then(ok); },
       spendTotals: function () { return sb.rpc("channel_spend_totals").then(ok); },
+      // 2620/2625: the Mac jobs that obey a channel (units and spend this week) and whether the Mac's reports are arriving. Optional.
+      macJobs: function () { return sb.rpc("mac_channel_jobs_board").then(ok); },
+      macWatch: function () { return sb.rpc("mac_jobs_report_watch").then(ok); },
       weeks: function () { return sb.from("channel_kpi_weeks").select("key, week, leads, spend_cents, bookings, revenue_cents, applicants, calls").order("week").then(ok); },
       items: function () { return all("channel_items", "ext_id, area, category, channel_key, kind, title, detail, source, link, made_on, status, rank", "ext_id"); },
       // Emily's after-call form (emily_calls, reason 'job'): only the date, language and area are read, for counts. No names or numbers.
@@ -466,6 +469,9 @@
         return { key: c.key, weekly_budget_cents: c.weekly_budget_cents, budget28_cents: c.weekly_budget_cents * 4, spend7_cents: s7, spend28_cents: s7 * 3, over7: s7 > c.weekly_budget_cents && s7 > 0,
           backend: ["mac_gated", "weekly_command", "mac_own_switch", "app_switch"][i % 4], obeys_switch: ["Mac job skips itself when off.", "Off = not on the This week list.", "Mac setting; the channel switch is not read.", "Its own app switch."][i % 4],
           needs: i % 4 === 2 ? ["mac"] : [], wired: "" }; })); },
+      macJobs: function () { return delay([{ job: "cold_email", channel_key: "cold_email", label: "Cold email (daily card + sequence sends)", unit: "emails",
+        enabled: true, level: 40, weekly_budget_cents: 0, units_target_week: 240, units_week: 36, spend_week_cents: 0, mac_switches: ["cadence_on"], last_status: "awaiting_approval" }]); },
+      macWatch: function () { return delay([{ status: "ok", detail: "The Mac reported 12:30 PM.", fails_in_row: 0 }]); },
       spendTotals: function () { return delay({ books7_cents: 41000, books28_cents: 164000, channels7_cents: 30000, channels28_cents: 120000, unclaimed28_cents: 44000, books_account: "6000 Advertising and lead fees" }); },
       weeks: function () {
         var out = [], mon = new Date(); mon.setHours(12, 0, 0, 0); mon.setDate(mon.getDate() - ((mon.getDay() + 6) % 7));
@@ -529,7 +535,8 @@
   }
   function loadData() {
     return Promise.all([api.channels(), api.kpis(), api.weeks().catch(function () { return []; }), api.board().catch(function () { return []; }),
-                        api.spend().catch(function () { return []; }), api.spendTotals().catch(function () { return null; })]).then(function (r) {
+                        api.spend().catch(function () { return []; }), api.spendTotals().catch(function () { return null; }),
+                        api.macJobs().catch(function () { return []; }), api.macWatch().catch(function () { return []; })]).then(function (r) {
       var keep = {}; (S.chans || []).forEach(function (c) { keep[c.key] = c; });
       S.chans = r[0].map(function (c) { var old = keep[c.key]; if (old) { Object.assign(old, c); return old; } return c; });
       S.chans.forEach(function (c) { c._serverOn = !!c.enabled; });
@@ -537,6 +544,8 @@
       S.weeks = {}; r[2].forEach(function (w) { (S.weeks[w.key] = S.weeks[w.key] || {})[w.week] = w; });
       S.board = {}; (r[3] || []).forEach(function (b) { S.board[b.key] = b; });
       S.spend = {}; (r[4] || []).forEach(function (x) { S.spend[x.key] = x; }); S.spendTotals = r[5];
+      S.macJobs = {}; (r[6] || []).forEach(function (j) { (S.macJobs[j.channel_key] = S.macJobs[j.channel_key] || []).push(j); });
+      S.macWatch = (r[7] || [])[0] || null;
       S.loadedAt = new Date();
       $("live").innerHTML = "<i></i>" + (DEMO ? "Demo" : "Updated " + S.loadedAt.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }));
       renderStats();
@@ -743,9 +752,21 @@
     if ((!b || !b.status) && !sp) return "";
     var money28 = sp ? "" : b.budget28_cents || b.spent28_cents ? " · 28 days: spent " + money(b.spent28_cents) + (b.budget28_cents ? " of " + money(b.budget28_cents) + " budget" : "") : "";
     return '<div class="ch-prof">' + (b && b.status ? '<span class="ch-st st-' + esc(b.status) + '">' + esc(P_STATUS[b.status] || b.status) + "</span> Run by " + esc(P_RUNNER[b.runner] || b.runner) + esc(money28) : "") +
-      spendLine(sp) + (sp && sp.backend ? '<div class="ch-dialm">Obeys: <b>' + esc(P_BACKEND[sp.backend] || sp.backend) + "</b> · " + esc(sp.obeys_switch) +
+      spendLine(sp) + macLine(c) + (sp && sp.backend ? '<div class="ch-dialm">Obeys: <b>' + esc(P_BACKEND[sp.backend] || sp.backend) + "</b> · " + esc(sp.obeys_switch) +
         (sp.needs && sp.needs.length ? " · needs " + esc(sp.needs.map(function (n) { return P_NEEDS[n] || n; }).join(", ")) : "") + "</div>" : "") +
       (b && b.dial_meaning ? '<div class="ch-dialm">' + esc(b.dial_meaning) + "</div>" : "") + (b && b.gaps ? '<div class="ch-dialm">Gap: ' + esc(b.gaps) + "</div>" : "") + "</div>";
+  }
+  // 2620/2625: what the Mac's gated jobs did this week for this channel, next to its dial; and a warning when the Mac stopped reporting.
+  var MAC_ST = { done: "done", awaiting_approval: "waiting for you", skipped_off: "skipped: off", skipped_cap: "week used up", skipped_budget: "budget used up", held: "held", failed: "failed" };
+  function macLine(c) {
+    var jobs = (S.macJobs || {})[c.key];
+    if (!jobs || !jobs.length) return "";
+    var w = S.macWatch, warn = w && w.status && w.status !== "ok";
+    return '<div class="ch-dialm ch-mac">Mac: ' + jobs.map(function (j) {
+      return esc([j.units_target_week ? (j.units_week || 0) + " of " + j.units_target_week + " " + (j.unit || "") + " this week" : (j.units_week ? j.units_week + " " + (j.unit || "") + " this week" : j.label),
+                  j.spend_week_cents || j.weekly_budget_cents ? money(j.spend_week_cents) + (j.weekly_budget_cents ? " of " + money(j.weekly_budget_cents) : "") : "",
+                  j.last_status ? "last: " + (MAC_ST[j.last_status] || j.last_status) : ""].filter(Boolean).join(" · "));
+    }).join(" | ") + (warn ? ' <b class="ch-over">· Mac not reporting: ' + esc(w.detail || w.status) + "</b>" : "") + "</div>";
   }
   // 2531: spend in the last 7 days against the weekly budget and in the last 28 days against 4 weeks of it. Over = amber, never red.
   function spendLine(sp) {

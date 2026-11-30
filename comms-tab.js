@@ -41,6 +41,7 @@
       twilio: function () { return sb.rpc("comms_twilio_board").then(ok); },
       machines: function () { return sb.rpc("mac_machines_board").then(function (r) { return r.error ? null : r.data; }); },
       macJobs: function () { return sb.rpc("mac_channel_jobs_board").then(function (r) { return r.error ? null : r.data; }); },
+      macWatch: function () { return sb.rpc("mac_jobs_report_watch").then(function (r) { return r.error ? null : (r.data || [])[0] || null; }); },
       inbox: function (ch) { return sb.rpc("comms_inbox", { p_channel: ch || null, p_days: 14, p_limit: 200 }).then(ok); },
       draft: function (a) { return sb.rpc("save_comms_draft", a).then(ok); },
       decide: function (id, yes) { return sb.rpc("decide_comms_draft", { p_id: id, p_approve: yes }).then(ok); },
@@ -190,8 +191,10 @@
     var rows = Array.isArray(S.macJobs) ? S.macJobs : null;
     if (!rows) return '<div class="card pad"><div class="hd"><h3>Mac jobs</h3></div><p class="note">Not connected yet (migration 2620).</p></div>';
     var reported = rows.reduce(function (a, r) { return r.reported_at && (!a || r.reported_at > a) ? r.reported_at : a; }, null);
+    var w = S.macWatch, warn = w && w.status && w.status !== "ok";
     return '<div class="card pad"><div class="hd"><h3>Mac jobs</h3><span class="sub">' + rows.length + (rows.length === 1 ? " job follows its" : " jobs follow their") + " channel's switch, level and budget. " +
       (reported ? "Last report " + esc(when(reported)) + "." : "No report from the Mac yet.") + "</span></div>" +
+      (warn ? '<div class="cm-step"><div class="cm-lbl">' + pill(false, "", "Mac not reporting") + '</div><div class="cm-body">' + esc(w.detail || w.status) + "</div></div>" : "") +
       rows.map(function (r) {
         var bits = [r.enabled ? "on · level " + r.level : "off",
                     r.units_target_week ? (r.units_week || 0) + " of " + r.units_target_week + " " + esc(r.unit || "") + " this week" : (r.units_week ? r.units_week + " " + esc(r.unit || "") + " this week" : ""),
@@ -254,7 +257,8 @@
     var A = S.api; render(pane, opts);
     var p = S.sub === "machines" ? (S.machines !== undefined ? null : Promise.all([
           A.machines().then(function (m) { S.machines = m; }, function () { S.machines = null; }),
-          A.macJobs().then(function (j) { S.macJobs = j; }, function () { S.macJobs = null; })]))
+          A.macJobs().then(function (j) { S.macJobs = j; }, function () { S.macJobs = null; }),
+          A.macWatch().then(function (w) { S.macWatch = w; }, function () { S.macWatch = null; })]))
       : S.sub === "twilio" ? (S.twilio ? null : A.twilio().then(function (t) { S.twilio = t; }))
       : S.sub === "inbox" ? (S.inbox ? null : A.inbox(S.ifilter).then(function (r) { S.inbox = r || []; }))
       : (S.board ? null : A.board().then(function (b) { S.board = b; }));
@@ -305,6 +309,7 @@
       decide: function (id, yes) { drafts.forEach(function (x) { if (x.id === id) { x.status = yes ? "approved" : "rejected"; x.applied = yes ? "Approved (demo)." : ""; } }); return d({}); },
       pause: function () { return d("Paused (demo)."); },
       machines: function () { return d(null); },
+      macWatch: function () { return d({ status: "ok", detail: "The Mac reported 12:30 PM.", fails_in_row: 0 }); },
       macJobs: function () { return d([{ job: "neighbor_cards", channel_key: "neighbor_cards", channel_name: "Neighbor cards", label: "Neighbor postcards after each job (4 PM card)", unit: "cards",
         enabled: true, level: 100, weekly_budget_cents: 14000, units_target_week: 200, units_week: 36, spend_week_cents: 2520, mac_switches: ["neighbor_on"], last_status: "awaiting_approval",
         last_note: "card for 12 neighbor postcards", last_at: new Date().toISOString(), reported_at: new Date().toISOString() }]); }
