@@ -51,8 +51,8 @@
     <div id="runsWrap" hidden><h2 style="margin-top:14px">Close-outs so far</h2><table><thead><tr><th>When</th><th>By</th><th class="n">Visits</th><th class="n">Paid</th><th></th></tr></thead><tbody id="runs"></tbody></table></div></section>
   <section id="parallelSec" hidden><h2>Parallel run: BookingKoala, the app, Stripe and the bank, week by week</h2>
     <p class="note" id="parallelSub">Until the app runs on its own, both systems should tell the same story. A week agrees when every visit BookingKoala calls done is done in the app,
-      nothing past is still open, and the money collected matches. Stripe in = cards charged that week (by charge day); bank deposits land a day or more later and include other income. Both are shown, not matched.<span id="bankThrough"></span></p>
-    <div class="scroll"><table><thead><tr><th>Week of</th><th class="n">BookingKoala done</th><th class="n">App done</th><th class="n">Open in app</th><th class="n">BookingKoala collected</th><th class="n">App collected</th><th class="n">Stripe in</th><th class="n">Bank deposits</th><th>Agree?</th></tr></thead><tbody id="parallel"></tbody></table></div></section>
+      nothing past is still open, and the money collected matches. Stripe in = cards charged that week (by charge day); Stripe payouts = what Stripe sent to the bank (by arrival day); bank deposits (Mercury and the older Plaid accounts) include other income. These are shown, not matched.<span id="bankThrough"></span></p>
+    <div class="scroll"><table><thead><tr><th>Week of</th><th class="n">BookingKoala done</th><th class="n">App done</th><th class="n">Open in app</th><th class="n">BookingKoala collected</th><th class="n">App collected</th><th class="n">Stripe in</th><th class="n">Stripe payouts</th><th class="n">Bank deposits</th><th>Agree?</th></tr></thead><tbody id="parallel"></tbody></table></div></section>
 </main>
 <script>
   var SUPABASE_URL = "https://isbhlmihbibdnajvicrj.supabase.co";
@@ -136,10 +136,11 @@
     $("parallelSec").hidden = false;
     var st = pr.stripe || {};
     $("bankThrough").textContent = (pr.bank_last_deposit ? " Last deposit in the bank feed: " + pr.bank_last_deposit + "." : "")
-      + (st.seen_at ? " Stripe copied " + String(st.seen_at).slice(0, 10) + " from " + (st.accounts || []).join(", ") + "." : " Stripe not copied yet (switch \u201cCopy Stripe charges\u201d).");
+      + (st.seen_at ? " Stripe copied " + String(st.seen_at).slice(0, 10) + " from " + (st.accounts || []).join(", ") + "." : " Stripe not copied yet (switch \u201cCopy Stripe charges\u201d).")
+      + (pr.mercury && pr.mercury.accounts ? " Mercury: " + pr.mercury.accounts + " account" + (pr.mercury.accounts === 1 ? "" : "s") + ", read " + String(pr.mercury.last_synced || "").slice(0, 16).replace("T", " ") + "." : " Mercury feed not on yet.");
     $("parallel").innerHTML = w.map(function (x) {
       return "<tr><td class=\"d\">" + esc(x.ws) + "</td><td class=\"n\">" + x.bk_done + (x.bk_not_closed ? " <span class=\"note\">+" + x.bk_not_closed + " not closed</span>" : "") + "</td><td class=\"n\">" + x.app_done
-        + "</td><td class=\"n\">" + x.app_open + "</td><td class=\"n\">" + cents(x.bk_paid_cents) + "</td><td class=\"n\">" + cents(x.app_collected_cents) + "</td><td class=\"n\">" + cents(x.stripe_collected_cents) + "</td><td class=\"n\">" + cents(x.bank_deposits_cents)
+        + "</td><td class=\"n\">" + x.app_open + "</td><td class=\"n\">" + cents(x.bk_paid_cents) + "</td><td class=\"n\">" + cents(x.app_collected_cents) + "</td><td class=\"n\">" + cents(x.stripe_collected_cents) + "</td><td class=\"n\">" + cents(x.stripe_payouts_cents) + "</td><td class=\"n\">" + cents(x.bank_deposits_cents)
         + "</td><td class=\"" + (x.agree ? "ok\">Yes" : "diff\">" + (x.notes || []).map(esc).join("; ")) + "</td></tr>";
     }).join("");
   }
@@ -171,9 +172,9 @@
                { visit_date: "2026-11-17", customer: "Another Customer", bk_status: "Completed", matched_by: "customer_and_date", action: "done_unpaid", reason: "Done in BookingKoala, not charged there" },
                { visit_date: "2026-11-24", customer: "Third Customer", bk_status: "Upcoming", matched_by: "booking_number", action: "leave", reason: "BookingKoala still says Upcoming: load a newer export" },
                { visit_date: "2026-11-28", customer: "Fourth Customer", bk_status: null, action: "leave", reason: "No BookingKoala visit matches" }] });
-    parallelRender({ bank_last_deposit: "2026-11-22", stripe: { seen_at: "2026-12-01", accounts: ["acct_1TYbbiRaCAVm3BP3"] }, weeks: [
-      { ws: "2026-11-09", bk_done: 9, bk_not_closed: 0, app_done: 9, app_open: 0, bk_paid_cents: 201500, app_collected_cents: 201500, stripe_collected_cents: 201500, bank_deposits_cents: 188420, agree: true, notes: [] },
-      { ws: "2026-11-16", bk_done: 11, bk_not_closed: 2, app_done: 0, app_open: 13, bk_paid_cents: 244000, app_collected_cents: 0, stripe_collected_cents: 239800, bank_deposits_cents: 230100, agree: false,
+    parallelRender({ bank_last_deposit: "2026-11-22", stripe: { seen_at: "2026-12-01", accounts: ["acct_1TYbbiRaCAVm3BP3"] }, mercury: { accounts: 2, last_synced: "2026-12-01T09:35" }, weeks: [
+      { ws: "2026-11-09", bk_done: 9, bk_not_closed: 0, app_done: 9, app_open: 0, bk_paid_cents: 201500, app_collected_cents: 201500, stripe_collected_cents: 201500, stripe_payouts_cents: 196300, bank_deposits_cents: 188420, agree: true, notes: [] },
+      { ws: "2026-11-16", bk_done: 11, bk_not_closed: 2, app_done: 0, app_open: 13, bk_paid_cents: 244000, app_collected_cents: 0, stripe_collected_cents: 239800, stripe_payouts_cents: 231000, bank_deposits_cents: 230100, agree: false,
         notes: ["13 past visits are still open in the app", "BookingKoala has not closed 2 (load a newer export)"] }] });
   } else if (!window.supabase) { $("sub").textContent = "Could not load. Check your connection and reload."; }
   else {
