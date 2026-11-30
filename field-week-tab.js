@@ -9,7 +9,7 @@
 (function () {
   var RUNNER = { field_agent: "Field agents (offered)", va: "VA", mac: "Mac automation", jack: "Jack", manager: "Manager", crew: "Crews at their cleans", emily: "Emily" };
   var ORDER = ["field_agent", "crew", "va", "manager", "mac", "emily", "jack"];
-  var S = { rows: null, err: "", week: null };
+  var S = { rows: null, err: "", week: null, offers: null };
 
   function esc(s) { return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); }
   function money(c) { return "$" + Math.round((c || 0) / 100).toLocaleString("en-US"); }
@@ -48,6 +48,7 @@
     });
     var idle = S.rows.filter(function (r) { return !(r.enabled && r.level > 0) && r.status === "live"; });
     if (idle.length) h.push('<p class="fw-sub">Built and ready but off this week: ' + idle.map(function (r) { return esc(r.name); }).join(", ") + ".</p>");
+    if (S.offers && S.offers.length) h.push(offersTable(S.offers));
     h.push("</div>");
     pane.innerHTML = h.join("");
     pane.querySelector("#fw-print").onclick = function () { window.print(); };
@@ -66,6 +67,23 @@
     });
   }
 
+  // 2540 field channel offers: what the week's commands became on the 1099 Offers board (offered, taken, done with photo + GPS, passed),
+  // the pay + spend lines so far and why offers stopped. Read through field_channel_offers_week() (2540, live); hidden if the read fails.
+  function offersTable(rows) {
+    var on = rows[0] && rows[0].switch_on;
+    var h = ['<section class="fw-sec"><h3>Field offers <span class="fw-n">' + (on ? "switch ON" : "switch OFF: nothing is offered") + "</span></h3>",
+      '<div style="overflow-x:auto"><table class="fw-t"><tr><th>Channel</th><th>Target</th><th>Offered</th><th>Taken</th><th>Done</th><th>Held</th><th>Passes</th><th>Spent</th><th>Budget left</th><th>Why stopped</th></tr>'];
+    rows.forEach(function (r) {
+      var gen = r.mode === "generate";
+      h.push("<tr><td>" + esc(r.name) + (r.price_is_draft && r.unit_price_cents ? ' <span class="fw-tag">draft $' + (r.unit_price_cents / 100).toFixed(2) + " a unit</span>" : "") + "</td>" +
+        '<td class="fw-r">' + (r.target_units || 0) + '</td><td class="fw-r">' + (gen ? r.offered_units : "–") + '</td><td class="fw-r">' + (gen ? r.taken_units : "–") +
+        '</td><td class="fw-r">' + (r.done_units || 0) + '</td><td class="fw-r">' + (r.held_units || 0) + '</td><td class="fw-r">' + (gen ? r.passes : "–") +
+        '</td><td class="fw-r">' + money(r.spent_cents) + '</td><td class="fw-r">' + (gen ? money(Math.max(0, r.budget_left_cents || 0)) : "–") + "</td><td>" + esc(r.stopped || "Offering") + "</td></tr>");
+    });
+    h.push("</table></div><p class=\"fw-sub\">Offered, never assigned: agents take or pass. Each unit done with a photo and GPS is a pay line and spend on this channel. Held = a manager looks before it is paid.</p></section>");
+    return h.join("");
+  }
+
   function css() {
     if (document.getElementById("fw-css")) return;
     var s = document.createElement("style"); s.id = "fw-css";
@@ -77,6 +95,7 @@
       ".fw-log input{border:1px solid #e3e7ee;border-radius:8px;padding:4px 6px;font:inherit}.fw-log .fw-note input{width:180px}.fw-log button{padding:5px 12px;border:1px solid #004AAD;color:#004AAD;background:#fff;border-radius:8px;cursor:pointer}" +
       ".fw-saved{color:#5E6776}@media print{.fw-log{display:none}}" +
       ".fw-meta,.fw-kpi{color:#5E6776;font-size:12.5px;margin-top:2px}.fw-over{color:#a2470d;font-weight:700}.fw-tag{background:#fde9dc;color:#a2470d;border-radius:999px;padding:1px 7px;font-weight:700}" +
+      ".fw-t{border-collapse:collapse;width:100%;font-size:13.5px}.fw-t th,.fw-t td{text-align:left;padding:5px 6px;border-bottom:1px solid #f1f3f6;white-space:nowrap}.fw-t th{color:#5E6776;font-size:12px}.fw-r{text-align:right!important;font-variant-numeric:tabular-nums}" +
       "@media print{.tabs,.top,header,#fw-print{display:none!important}.fw-sec{break-inside:avoid;border:0}}@media(max-width:700px){.fw-head{flex-direction:column}}";
     document.head.appendChild(s);
   }
@@ -101,6 +120,10 @@
       }
       // channel_week_commands (2531) adds the fallback commands; until it is applied, the 2490 function answers alone.
       opts.sb.rpc("channel_week_commands").then(function (res) { return res.error ? opts.sb.rpc("field_marketing_week") : res; }).then(done);
+      // 2540: the Field offers table (hidden if the read fails).
+      opts.sb.rpc("field_channel_offers_week").then(function (res) {
+        S.offers = res.error ? null : (res.data || []); if (S.rows) render(pane, opts);
+      });
     }
   };
 })();
