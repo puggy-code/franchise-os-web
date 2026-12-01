@@ -15,6 +15,7 @@
                          never a control (Jack 2026-11-19: Emily answers, she does not call people)
     Ideas                ideas, workflows, agents, specs and plans from the last 7 weeks, by category (the Mac syncs them nightly)
     Review Hub           the ranked open asks; the hub itself stays the ONE Review Hub (claude.ai), this tab links to it
+    Go-live              (2780, 2026-12-01) go-live sequences in order: flips with undo, gates, checks, holds; copy one per acquisition
     Log                  every switch / slider / dial move (append-only)
   Jack's picks (2026-11-19): a slider sets a level and the dial a weekly budget; anything that spends money or texts/calls a person
   still goes to his Approve inbox. Switches change only through set_channel (owner only, logged). Managers see it read-only.
@@ -289,6 +290,7 @@
       <button class="tab" data-tab="week" role="tab" id="tab-week" hidden>This week</button>
       <button class="tab" data-tab="field" role="tab" id="tab-field" hidden>Field</button>
       <button class="tab" data-tab="leads" role="tab" id="tab-leads" hidden>Lead sources</button>
+      <button class="tab" data-tab="golive" role="tab" id="tab-golive" hidden>Go-live</button>
       <button class="tab" data-tab="controls" role="tab" id="tab-controls" hidden>Control board</button>
       <button class="tab" data-tab="backoffice" role="tab" id="tab-backoffice" hidden>Back office</button>
       <button class="tab" data-tab="comms" role="tab" id="tab-comms" hidden>Communications</button>
@@ -306,6 +308,7 @@
     <section data-pane="week" hidden></section>
     <section data-pane="field" hidden></section>
     <section data-pane="leads" hidden></section>
+    <section data-pane="golive" hidden></section>
     <section data-pane="controls" hidden></section>
     <section data-pane="backoffice" hidden></section>
     <section data-pane="comms" hidden></section>
@@ -319,6 +322,7 @@
 <script src="emily-texts.js"></script>
 <script src="back-office-tab.js"></script>
 <script src="control-board-tab.js"></script>
+<script src="go-live-tab.js"></script>
 <script src="field-week-tab.js"></script>
 <!-- Field hub (2026-11-30): the field team in one place (decisions, places, people, pay); same data as the app's Field hub. -->
 <script src="field-tab.js"></script>
@@ -516,6 +520,7 @@
       return api.me(s.user.id).then(function (me) {
         if (!me || (me.role !== "hq_admin" && me.role !== "manager")) { $("signin-wrap").hidden = false; fail("This page is for the owner and managers."); return api.signOut(); }
         S.me = me; S.canEdit = me.role === "hq_admin";
+        $("tab-golive").hidden = !window.GoLiveTab; // go-live sequences (2780, Jack 2026-12-01): owner flips in order, managers read
         $("tab-controls").hidden = !window.ControlBoardTab; // owner + managers (switches owner only); Jack 2026-11-28
         $("tab-execute").hidden = !window.ExecuteTab; // owner + managers; Run now is owner only (request_mac_machine_run checks)
         $("tab-field").hidden = !window.FieldTab; // field hub: owner approves wording and sets prices; managers read
@@ -648,6 +653,7 @@
     else if (S.tab === "field" && window.FieldTab) window.FieldTab.render(pane, { sb: api.sb, demo: DEMO, canEdit: S.canEdit });
     else if (S.tab === "week" && window.FieldWeekTab) window.FieldWeekTab.render(pane, { sb: api.sb, demo: DEMO, canEdit: S.canEdit });
     else if (S.tab === "leads" && window.LeadSourcesTab) window.LeadSourcesTab.render(pane, { sb: api.sb, demo: DEMO, canEdit: S.canEdit });
+    else if (S.tab === "golive" && window.GoLiveTab) window.GoLiveTab.render(pane, { sb: api.sb, demo: DEMO, canEdit: S.canEdit });
     else if (S.tab === "controls" && window.ControlBoardTab) window.ControlBoardTab.render(pane, { sb: api.sb, demo: DEMO, canEdit: S.canEdit });
     else if (S.tab === "backoffice" && window.BackOfficeTab) window.BackOfficeTab.render(pane, { sb: api.sb, demo: DEMO, canEdit: S.canEdit });
     else if (S.tab === "comms" && window.CommsTab) window.CommsTab.render(pane, { sb: api.sb, demo: DEMO, canEdit: S.canEdit, chans: S.chans });
