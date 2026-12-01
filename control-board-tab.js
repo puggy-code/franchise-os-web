@@ -29,6 +29,13 @@
     var hay = (r.name + " " + r.key + " " + (r.what || "") + " " + (r.readiness_note || "") + " " + (r.ref || "")).toLowerCase();
     return S.q.split(/\s+/).every(function (w) { return hay.indexOf(w) >= 0; });
   }
+  // A ref or a what that holds a link opens it (2760: the postcard rows link the playbook and the Postcard Picker). Escaped text only.
+  function linkify(h) { return h.replace(/https:\/\/[^\s<>"'&]+[^\s<>"'&.,;)]/g, function (u) { return '<a href="' + u + '" target="_blank" rel="noopener">' + u + "</a>"; }); }
+  function refHtml(ref) {
+    if (!/^https:\/\//.test(ref)) return esc(ref);
+    var label = ref.split("#")[0].split("/").pop() || "link";
+    return '<a href="' + esc(ref) + '" target="_blank" rel="noopener">' + esc(label) + "</a>";
+  }
   function chip(label, val, cur, attr) { return '<button class="cb-chip' + (val === cur ? " on" : "") + '" data-' + attr + '="' + esc(val) + '">' + esc(label) + "</button>"; }
 
   function stateCell(r, canEdit) {
@@ -68,8 +75,8 @@
         shown++;
         var rd = READY[r.readiness] || ["", "#eee", "#333"];
         var isCh = r.kind === "channel", opn = isCh && S.open[r.key];
-        h.push("<tr><td>" + (isCh ? '<button class="cb-lv" data-open="' + esc(r.key) + '" aria-expanded="' + !!opn + '">' + (opn ? "Hide levers" : "Levers") + "</button> " : "") + "<b>" + esc(r.name) + '</b> <span class="cb-src">' + esc(SOURCE[r.source] || r.source) + (r.ref ? " · " + esc(r.ref) : "") + "</span>" +
-          (r.what ? '<div class="cb-what">' + esc(String(r.what).slice(0, 260)) + "</div>" : "") + "</td>" +
+        h.push("<tr><td>" + (isCh ? '<button class="cb-lv" data-open="' + esc(r.key) + '" aria-expanded="' + !!opn + '">' + (opn ? "Hide levers" : "Levers") + "</button> " : "") + "<b>" + esc(r.name) + '</b> <span class="cb-src">' + esc(SOURCE[r.source] || r.source) + (r.ref ? " · " + refHtml(r.ref) : "") + "</span>" +
+          (r.what ? '<div class="cb-what">' + linkify(esc(String(r.what).slice(0, 260))) + "</div>" : "") + "</td>" +
           '<td><span class="cb-pill" style="background:' + rd[1] + ";color:" + rd[2] + '">' + esc(rd[0]) + "</span>" +
           (r.readiness_note && r.readiness !== "shipped" ? '<div class="cb-what">' + esc(r.readiness_note) + "</div>" : "") + "</td>" +
           "<td>" + stateCell(r, opts.canEdit) + "</td></tr>");
@@ -214,7 +221,10 @@
     { kind: "item", key: "points_store", area: "training", name: "Points store", what: "Staff trade earned points for rewards.", risk: "medium", state: "off", held: false, ref: "#218", source: "card", readiness: "ready", readiness_note: "Built; waits for your OK." },
     { kind: "channel", key: "meta_ads", area: "marketing", name: "Meta ads, residential", what: "Hyper-local video ads.", risk: "medium", state: "on", held: false, ref: "", source: "channel", readiness: "needs_work", readiness_note: "On · level 40 · $150/wk · live · runs: Jack" },
     { kind: "switch", key: "test_mode", area: "texting", name: "Test mode", what: "Holds customer texts and emails.", risk: "high", state: "on", held: false, ref: "", source: "switch", readiness: "shipped", readiness_note: "" },
-    { kind: "item", key: "queue:u0675", area: "marketing", name: "Postcard reply tracking", what: "", risk: "medium", state: "off", held: false, ref: "queue U0675", source: "queue", readiness: "unbuilt", readiness_note: "Open, no blocker noted" }
+    { kind: "item", key: "queue:u0675", area: "marketing", name: "Postcard reply tracking", what: "", risk: "medium", state: "off", held: false, ref: "queue U0675", source: "queue", readiness: "unbuilt", readiness_note: "Open, no blocker noted" },
+    { kind: "item", key: "postcard:design_rounds", area: "marketing", name: "Postcard design rounds (Postcard Picker)", what: "One row per layout, 5 cards a row. Picker: https://claude.ai/artifact/8MSwDbrSoj5n2ReYURsA1K . Switch: none.", risk: "low", state: "off", held: false, ref: "https://github.com/puggy-code/bridge-os/blob/postcard-round2/specs/postcard-best-practices.md", source: "card", readiness: "built", readiness_note: "Rounds 1-5 done 2026-11-30." },
+    { kind: "item", key: "postcard:daily_run", area: "marketing", name: "Daily facility postcard run", what: "Weekdays: due cards per design. Switch: postcard_run_on (Mac, OFF).", risk: "medium", state: "off", held: false, ref: "https://github.com/puggy-code/bridge-os/blob/postcard-round2/specs/postcard-best-practices.md", source: "card", readiness: "needs_work", readiness_note: "Built, OFF. Does not use the Picker cards + 11x17 sheet yet." },
+    { kind: "item", key: "postcard:text_keywords", area: "marketing", name: "Text keywords BACKUP / PRICE", what: "Messaging is OFF: never turn on from here.", risk: "high", state: "off", held: true, ref: "https://github.com/puggy-code/bridge-os/blob/postcard-round2/specs/postcard-best-practices.md", source: "card", readiness: "unbuilt", readiness_note: "Nothing built yet." }
   ];
 
   var DEMO_CC = { meta_ads: { key: "meta_ads", enabled: true, level: 40, weekly_budget_cents: 15000 } };
