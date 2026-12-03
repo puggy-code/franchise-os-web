@@ -71,7 +71,7 @@
       var open = S.q || S.area !== "all" || rows.length <= 40;
       h.push("<details class=\"cb-area\"" + (open ? " open" : "") + "><summary>" + esc(AREA_NAME[a]) + ' <span class="cb-n">' + rows.length + "</span></summary>");
       // 2770: the Postcard Studio (design the facilities postcard, circle areas for variations), next to the postcard pipeline rows (2760).
-      if (a === "marketing") h.push('<p class="cb-sub"><a href="postcard-studio.html">Open the Postcard Studio</a>: type on the facilities postcard, try looks, circle an area for variations, save both sides for printing.</p>');
+      if (a === "marketing") h.push('<p class="cb-sub"><a href="postcard-studio.html">Open the Postcard Studio</a>: type on the facilities postcard, try looks, circle an area for variations, save both sides for printing. <a href="postcard-workflow.html">All postcard steps</a>: picks to mail, one page.</p>');
       h.push('<table class="cb-t"><thead><tr><th>What</th><th>Ready?</th><th>Switch</th></tr></thead><tbody>');
       rows.slice(0, S.q ? 400 : 250).forEach(function (r) {
         shown++;
