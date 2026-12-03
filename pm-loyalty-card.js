@@ -106,6 +106,7 @@
 
   // The delivery step, checked here the way the database checks it (supabase/functions/_shared/pmRewardCheckout.ts), so a manager gets a message beside the field.
   function checkDelivery(f) {
+    if (f.mode === 'bill_credit') return null; // 2751: a bill credit goes on the organization's bill; nothing to ship
     if (f.mode !== 'ship' && f.mode !== 'building') return 'Choose how it should be delivered.';
     if (String(f.recipient_name || '').trim().length < 2) return 'Who is it for? Enter the recipient’s name.';
     if (digits(f.phone).length !== 10) return 'Enter a 10-digit phone number for the delivery.';
@@ -120,6 +121,7 @@
     return null;
   }
   function deliveryPayload(f) {
+    if (f.mode === 'bill_credit') return { mode: 'bill_credit', notes: String(f.notes || '').trim() };
     var base = { mode: f.mode, recipient_name: String(f.recipient_name).trim(), phone: String(f.phone).trim(), notes: String(f.notes || '').trim() };
     if (f.mode === 'ship') {
       base.address1 = String(f.address1).trim(); base.address2 = String(f.address2 || '').trim(); base.city = String(f.city).trim();
@@ -184,6 +186,9 @@
     }
 
     function items() { var out = []; (st.data.groups || []).forEach(function (g) { g.items.forEach(function (it) { if (st.cart[it.id]) out.push({ item: it, qty: st.cart[it.id] }); }); }); return out; }
+    // 2751: a bill credit checks out on its own (no shipping step); a cart is all credits or all items, never both.
+    function cartKind() { var l = items(); return l.length ? (l[0].item.kind === 'credit' ? 'credit' : 'item') : null; }
+    function syncMode() { if (cartKind() === 'credit') st.f.mode = 'bill_credit'; else if (st.f.mode === 'bill_credit') st.f.mode = (st.data.buildings && st.data.buildings.length) ? 'building' : 'ship'; }
     function totals() {
       var p = 0, u = 0;
       items().forEach(function (l) { p += Number(l.item.points_cost) * l.qty; u += l.qty; });
@@ -325,6 +330,8 @@
       }
       var enough = t.remaining >= Number(it.points_cost);
       var blocked = notEarning();
+      var ck = cartKind(), clash = ck && ck !== (it.kind === 'credit' ? 'credit' : 'item');
+      if (clash) { var cl = el('button', 'loy-go', ck === 'credit' ? 'Check out your bill credit first' : 'Bill credits check out on their own'); cl.type = 'button'; cl.disabled = true; card.appendChild(cl); return card; }
       var add = el('button', 'loy-go', blocked ? 'Starts with your 12-month agreement' : !minOk ? 'Below the ' + num(st.data.min_redeem_points) + ' point minimum' : enough ? 'Add to cart' : 'Need ' + num(Number(it.points_cost) - t.remaining) + ' more points');
       add.type = 'button';
       add.disabled = blocked || !(enough && minOk) || t.units >= MAX_UNITS || typeof st.opts.checkout !== 'function';
@@ -344,7 +351,8 @@
         head.appendChild(el('span', null, num(o.points) + ' points'));
         card.appendChild(head);
         card.appendChild(el('small', null, day(o.at) + ' · code ' + o.code + ' · for ' + o.recipient + (o.deliver_to ? ' · to ' + o.deliver_to : '')));
-        card.appendChild(el('div', 'loy-sub', STATUS[o.status] || o.status));
+        var credit = o.deliver_to === 'Bill credit';
+        card.appendChild(el('div', 'loy-sub', credit && o.status === 'approved' ? 'Approved: it comes off your next bill' : credit && o.status === 'delivered' ? 'Taken off your bill' : STATUS[o.status] || o.status));
         var idx = STEPS.indexOf(o.status);
         if (idx >= 0) {
           var tr = el('ol', 'loy-track');
@@ -436,6 +444,13 @@
       }
       if (st.step === 2) {
         var f = st.f;
+        syncMode();
+        if (f.mode === 'bill_credit') {
+          root.appendChild(el('p', null, 'This comes off your organization\u2019s next bill. Nothing is shipped, so there is no address to fill in.'));
+          message(st.error, true);
+          actions({ label: 'Back', onClick: function () { go('checkout', 1); } }, function () { go('checkout', 3); }, 'Continue to confirm');
+          return;
+        }
         var form = el('div', 'loy-form');
         var field = function (label, key, attrs, hint) {
           var lab = el('label', null, label);
@@ -512,15 +527,18 @@
       });
       totalsBox(t);
       var f2 = st.f;
-      var where = f2.mode === 'ship'
+      syncMode();
+      var where = f2.mode === 'bill_credit' ? 'Bill credit on your next bill' : f2.mode === 'ship'
         ? [f2.address1, f2.address2, f2.city, (f2.state || '').toUpperCase() + ' ' + f2.zip].filter(function (x) { return String(x || '').trim(); }).join(', ')
         : (st.data.buildings || []).filter(function (b) { return b.id === f2.building_id; }).map(function (b) { return b.label + ' (' + b.address + ')'; })[0] || f2.building_label;
       var sum = el('div', 'loy-totals');
-      [['For', f2.recipient_name], ['Phone', f2.phone], ['Send to', where]].concat(f2.notes ? [['Notes', f2.notes]] : []).forEach(function (p) {
+      (f2.mode === 'bill_credit' ? [['How', where]] : [['For', f2.recipient_name], ['Phone', f2.phone], ['Send to', where]]).concat(f2.notes ? [['Notes', f2.notes]] : []).forEach(function (p) {
         var r = el('div'); r.appendChild(el('span', null, p[0])); r.appendChild(el('span', null, p[1])); sum.appendChild(r);
       });
       root.appendChild(sum);
-      root.appendChild(el('p', 'loy-sub', 'We set your points aside now. Our team reviews the request, buys the item and sends it to the address above. If we cannot send it, your points come back. Rewards have no cash value.'));
+      root.appendChild(el('p', 'loy-sub', f2.mode === 'bill_credit'
+        ? 'We set your points aside now. Our team reviews the request and takes the credit off your next bill. If we cannot, your points come back. Rewards have no cash value.'
+        : 'We set your points aside now. Our team reviews the request, buys the item and sends it to the address above. If we cannot send it, your points come back. Rewards have no cash value.'));
       message(st.error, true);
       actions({ label: 'Back', onClick: function () { go('checkout', 2); } }, function () {
         if (st.busy) return;
