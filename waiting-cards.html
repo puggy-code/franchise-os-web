@@ -22,6 +22,7 @@
   input[type=text], input[type=email] { font: inherit; font-size: 14px; padding: 7px 10px; border: 1px solid #c9d1dc; border-radius: 8px; min-width: 220px; }
   .acts { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; } .pick { margin-top: 10px; display: none; } .pick.on { display: block; }
   .hit { display: flex; justify-content: space-between; gap: 10px; padding: 7px 0; border-bottom: 1px solid #eef1f5; font-size: 14px; }
+  .nc { padding: 10px 0; border-bottom: 1px solid #eef1f5; font-size: 14px; } .nc pre { white-space: pre-wrap; font: inherit; background: #f5f7fa; border-radius: 8px; padding: 8px 10px; margin: 6px 0; }
   .ok { color: #1b6b3a; font-weight: 600; } .bad { color: #8a4b00; }
   table { width: 100%; border-collapse: collapse; font-size: 14px; } th, td { text-align: left; padding: 7px 6px; border-bottom: 1px solid #eef1f5; }
   th { color: #5E6776; font-weight: 600; font-size: 12px; }
@@ -32,6 +33,7 @@
   <h1>Waiting cards</h1>
   <p class="sub">Cards saved through twohourmaids.com/card that need a yes on who they belong to. Nothing is charged or sent from this page.</p>
   <div id="open"><div class="card note">Loading…</div></div>
+  <div class="card"><h2>No card yet</h2><p class="note" style="margin:0 0 10px">Customers with a visit coming up and no card saved in the app. Copy the text and send it from your phone: their own link puts the card straight on their account. They drop off this list once it arrives.</p><div id="nocard" class="note">Loading…</div></div>
   <div class="card"><h2>Recently handled</h2><div id="done" class="note">Loading…</div></div>
   <div class="card note">Each card is saved with Stripe only (we keep the brand and last 4, never the number). A card goes on its own when the
     mobile number and email both match one customer; it waits here when they point to different people or to nobody.</div>
@@ -93,7 +95,23 @@
       return "<tr><td>" + esc(brand(w.card_brand)) + " " + esc(w.card_last4) + "</td><td>" + esc(w.card_name) + "</td><td>" + (w.resolved_customer_id ? esc(w.resolved_name || "customer") : "Set aside") +
         "</td><td>" + esc(when(w.resolved_at)) + "</td><td>" + esc(w.resolved_by) + "</td></tr>"; }).join("") + "</table>" : "Nothing yet.";
   }
-  function load() { return call({ action: "list" }).then(render); }
+  function day(s) { var d = new Date(s + "T12:00:00"); return isNaN(d) ? s : d.toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" }); }
+  var NOCARD = [];
+  function renderNoCard(d) {
+    if (!d || d.error) { $("nocard").innerHTML = '<span class="bad">Could not load: ' + esc(d && (d.message || d.error)) + "</span>"; return; }
+    NOCARD = d.customers || [];
+    $("nocard").innerHTML = NOCARD.length ? '<div class="note">' + NOCARD.length + " of " + esc(d.with_visits) + " customers with upcoming visits</div>" + NOCARD.map(function (c, i) {
+      return '<div class="nc"><div class="row"><div><b>' + esc(c.name) + '</b> <span class="note">' + esc([phone(c.phone), c.email].filter(Boolean).join(" · ")) + "</span></div>" +
+        '<div class="note">Next visit ' + esc(day(c.next_visit)) + (c.visits > 1 ? " · " + c.visits + " booked" : "") + "</div></div>" +
+        (c.text ? "<pre>" + esc(c.text) + '</pre><button data-copy="' + i + '">Copy text</button>' : '<div class="note">No link for this customer yet.</div>') + "</div>";
+    }).join("") : '<span class="ok">Everyone with a visit coming up has a card saved.</span>';
+  }
+  document.addEventListener("click", function (e) {
+    var b = e.target.closest("button[data-copy]"); if (!b) return;
+    var c = NOCARD[+b.getAttribute("data-copy")]; if (!c || !c.text) return;
+    navigator.clipboard.writeText(c.text).then(function () { b.textContent = "Copied"; setTimeout(function () { b.textContent = "Copy text"; }, 1500); }, function () { b.textContent = "Select the text and copy it"; });
+  });
+  function load() { call({ action: "no_card" }).then(renderNoCard); return call({ action: "list" }).then(render); }
   var timer = null;
   document.addEventListener("input", function (e) {
     if (!e.target.hasAttribute("data-q")) return;
@@ -138,6 +156,7 @@
   function demo(body) {
     if (body.action === "search") return { customers: [{ id: "00000000-0000-4000-8000-000000000002", full_name: "Ann Sample", email: "ann@example.com", phone: "+16125550111" }] };
     if (body.action === "dismiss") return { ok: true, already: false };
+    if (body.action === "no_card") return { with_visits: 3, customers: [{ name: "Ann Sample", phone: "+16125550111", email: "ann@example.com", next_visit: "2026-12-09", visits: 4, text: "Hi Ann! Here's a secure link to save your card for your cleanings: https://www.twohourmaids.com/card?t=0123 Nothing is charged now." }] };
     if (body.action !== "list") return { ok: true, customerId: "x", customer_name: body.name || "Ann Sample", brand: "visa", last4: "4242", madeDefault: true };
     return { open: [
       { id: "00000000-0000-4000-8000-000000000001", created_at: new Date().toISOString(), reason: "email_mismatch", typed_phone: "+16125550101", typed_email: "pat@example.com", card_name: "Pat Sample", card_brand: "visa", card_last4: "4242", candidate_customer_id: "00000000-0000-4000-8000-000000000003", candidate_name: "Pat Sample" },
