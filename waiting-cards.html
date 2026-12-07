@@ -173,7 +173,7 @@
       return cc.auth.getSession().then(function (t) {
         if (t.data && t.data.session) { sb = cc; return load(); }
         $("open").innerHTML = '<div class="card">Sign in on the <a href="manager.html">manager page</a> or <a href="channels.html">Channel Control</a> first, then come back.</div>';
-        $("done").textContent = "";
+        $("done").textContent = ""; $("nocard").textContent = "";
       });
     });
   }
