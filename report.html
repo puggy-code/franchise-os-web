@@ -290,6 +290,7 @@
 </div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/4.2.1/jspdf.umd.min.js"></script>
+<script src="report-phone-lock.js"></script>
 <script>
   // ---- configure this once, to match your Supabase project ----------------
   var SUPABASE_URL = 'https://isbhlmihbibdnajvicrj.supabase.co';
@@ -411,7 +412,82 @@
   // Every rating opens the same report: there is no 5-star logic anywhere. A low rating (under 4) also offers an optional note to the owner.
   var RATING_WORDS = ['Poor', 'Fair', 'Good', 'Great', 'Excellent'];
   var STAR_SVG = '<svg viewBox="0 0 24 24" width="48" height="48" aria-hidden="true"><path d="M12 2.6l2.9 6 6.5.8-4.8 4.5 1.2 6.5L12 17.3 6.2 20.4l1.2-6.5L2.6 9.4l6.5-.8z"/></svg>';
+  // Save the rating, then (5 stars, no review yet) the Google card, then the report. Shared by the locked screen and the older one.
+  function afterRating(d, picked, note) {
+    return fetch(FN + '/submit-review', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ t: d.review_token, rating: picked })
+    })
+      .then(function (r) { return r.ok ? r.json() : Promise.reject(r.status); })
+      // The rating is saved on the report (2860); the answer says whether the 5-star Google card comes first.
+      .then(function () { return tilesPost({ action: 'rate', rating: picked }).catch(function () { return {}; }); })
+      .then(function (rr) {
+        // The optional note: to the owner only. The report opens whether or not it sends.
+        var sent = note.length >= 2 ? tilesPost({ action: 'feedback', body: note }).catch(function () {}) : null;
+        return Promise.resolve(sent).then(function () { return rr; });
+      })
+      // 5 stars and no Google review yet: the screen stays blue and goes straight into the Google card, never a glimpse of the report
+      // (Jack, 2026-12-03, locked). Under 5 stars: straight to the report.
+      .then(function (rr) { return rr && rr.show_google_card ? (lkOk() ? lockedGoogleCard() : googleCard(d)) : null; })
+      // Re-fetch rather than assume: the report is built server-side and the gate has only just opened.
+      .then(function () { document.body.classList.remove('gate'); window.scrollTo(0, 0); return load(); });
+  }
+  // The locked phone report's own screens draw in a shadow root with the lock's CSS (report-phone-lock.js).
+  function lkOk() { return !!(LK && document.head.attachShadow); }
+  function lkShell(inner) {
+    lockFonts();
+    root.innerHTML = '<div id="lkhost"></div>';
+    var sr = document.getElementById('lkhost').attachShadow({ mode: 'open' });
+    sr.innerHTML = '<style>' + LK.css + LK_EXTRA + '</style><div class="lkr">' + inner + '</div>';
+    return sr;
+  }
+  var LK_EXTRA = '.lk-msg{font-size:13px;color:#0047ab;margin:8px 0 0;text-align:center}.lk-msg.err{color:#b91c1c}#gate .lk-msg.err{color:#ffe600}' +
+    '.lk-better{width:min(320px,86vw);margin:0 auto 12px;text-align:left;color:#fff;font-family:Inter,system-ui,sans-serif}.lk-better label{display:block;font-weight:600;font-size:14px;margin-bottom:6px}' +
+    '.lk-better textarea{width:100%;min-height:70px;border:0;border-radius:12px;padding:10px;font:15px Inter,system-ui,sans-serif;box-sizing:border-box}.lk-better small{display:block;font-size:12px;opacity:.85;margin-top:4px}';
+  // The rating screen from the 9:41 PM lock: "How was your cleaning?". Same rules as before: every rating opens the same report, and a
+  // rating of 3 or less offers an optional note to the owner.
+  function renderLockedGate(d) {
+    document.body.classList.add('gate');
+    var stars = [1, 2, 3, 4, 5].map(function (n) {
+      return '<button type="button" data-n="' + n + '" aria-label="' + n + ' star' + (n > 1 ? 's' : '') + ': ' + RATING_WORDS[n - 1] + '">' + LK.icons.star + '</button>';
+    }).join('');
+    var sr = lkShell('<div id="gate"><div class="gtop"><img src="report-wordmark.png" alt="' + esc(d.org.name) + '"><span>' + (d.report_no ? 'Report ' + esc(d.report_no) : '') + '</span></div>' +
+      '<h1>How was your cleaning?</h1><div class="stars" role="group" aria-label="How was your cleaning?">' + stars + '</div><p class="word" aria-live="polite">&nbsp;</p>' +
+      '<div class="lk-better" id="better" hidden><label for="btext">What could we do better?</label><textarea id="btext" maxlength="2000"></textarea><small>Optional. It goes straight to the owner.</small></div>' +
+      '<button type="button" id="open" disabled>Open my report</button><p class="hint">Tap a star to open it</p><p class="lk-msg err" id="err" hidden></p></div>');
+    var picked = 0, go = sr.getElementById('open'), err = sr.getElementById('err');
+    var btns = [].slice.call(sr.querySelectorAll('.stars button'));
+    btns.forEach(function (b) {
+      b.addEventListener('click', function () {
+        picked = Number(b.getAttribute('data-n'));
+        btns.forEach(function (x) { x.classList.toggle('on', Number(x.getAttribute('data-n')) <= picked); });
+        sr.querySelector('.word').textContent = RATING_WORDS[picked - 1];
+        sr.getElementById('better').hidden = picked > 3;
+        go.disabled = false;
+        sr.querySelector('.hint').innerHTML = '&nbsp;';
+      });
+    });
+    go.addEventListener('click', function () {
+      if (!picked) return;
+      err.hidden = true; go.disabled = true; go.textContent = 'One moment...';
+      afterRating(d, picked, picked <= 3 ? sr.getElementById('btext').value.trim() : '').catch(function () {
+        go.disabled = false; go.textContent = 'Open my report';
+        err.hidden = false; err.textContent = 'That did not send. Please try again.';
+      });
+    });
+  }
+  // The full-screen Google card from the lock (5 stars, no review yet). Resolves on the review link or Not now.
+  function lockedGoogleCard() {
+    return new Promise(function (done) {
+      var sr = lkShell('<div class="zr-full on" id="zrFull"><div class="zr-fin"><i class="zr-g big">' + LK.icons.googleBig + '</i>' +
+        '<b>Would you leave us a Google review for a $10 credit off this cleaning?</b><a class="zr-go" id="gcgo" href="' + esc(TILES_FN + '?go=review&t=' + token) + '" target="_blank" rel="noopener">Leave a Google review</a></div>' +
+        '<a class="zr-no fs" id="gcno">Not now</a></div>');
+      sr.getElementById('gcgo').addEventListener('click', function () { setTimeout(done, 300); });
+      sr.getElementById('gcno').addEventListener('click', function () { tilesPost({ action: 'google_dismiss' }).catch(function () {}).then(done); });
+    });
+  }
   function renderGate(d) {
+    if (lkOk()) return renderLockedGate(d);
     document.body.classList.add('gate');
     var stars = [1, 2, 3, 4, 5].map(function (n) {
       return '<button type="button" class="ugs" data-n="' + n + '" aria-label="' + n + ' star' + (n > 1 ? 's' : '') + ': ' + RATING_WORDS[n - 1] + '">' + STAR_SVG + '</button>';
@@ -443,23 +519,7 @@
       if (!picked) return;
       err.hidden = true; go.disabled = true; go.textContent = 'One moment...';
       var note = picked <= 3 ? document.getElementById('ugtext').value.trim() : '';
-      fetch(FN + '/submit-review', {
-        method: 'POST', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ t: d.review_token, rating: picked })
-      })
-        .then(function (r) { return r.ok ? r.json() : Promise.reject(r.status); })
-        // The rating is saved on the report (2860); the answer says whether the 5-star Google card comes first.
-        .then(function () { return tilesPost({ action: 'rate', rating: picked }).catch(function () { return {}; }); })
-        .then(function (rr) {
-          // The optional note: to the owner only. The report opens whether or not it sends.
-          var sent = note.length >= 2 ? tilesPost({ action: 'feedback', body: note }).catch(function () {}) : null;
-          return Promise.resolve(sent).then(function () { return rr; });
-        })
-        // 5 stars and no Google review yet: the screen stays blue and goes straight into the Google card, never a glimpse of the report
-        // (Jack, 2026-12-03, locked). Under 5 stars: straight to the report.
-        .then(function (rr) { return rr && rr.show_google_card ? googleCard(d) : null; })
-        // Re-fetch rather than assume: the report is built server-side and the gate has only just opened.
-        .then(function () { document.body.classList.remove('gate'); window.scrollTo(0, 0); return load(); })
+      afterRating(d, picked, note)
         .catch(function () {
           go.disabled = false; go.textContent = 'Open my report';
           err.hidden = false; err.textContent = 'That did not send. Please try again.';
@@ -741,6 +801,306 @@
     });
     document.addEventListener('keydown', function (e) { if (e.key === 'Escape') closeAll(); });
   }
+  // ---------------------------------------------------------------- the LOCKED phone report (Jack, 2026-12-03, 9:41 PM)
+  // docs/report-designs/residential-phone-LOCKED-2026-12-03-v2.html (+ -v2-after-google.html once a review is in), the design REPORT-BUILD-SPEC
+  // names for the customer portal; Jack 2026-12-06: "make sure the phone version is on there too, the one that goes to customers".
+  // The look (CSS + icons) comes byte for byte from the lock through report-phone-lock.js (scripts/report/build-phone-lock.cjs) and draws in
+  // a shadow root, so the older page's styles and the lock's never touch. Every piece is fed by the same job-report data and saves through
+  // report-tiles, as the compact page did; nothing here texts anyone. The older page's parts stay under "More from this visit".
+  var LK = (typeof window !== 'undefined' && window.REPORT_PHONE_LOCK) || null;
+  function lkHm(iso, tz) { return clockTime(iso, tz).replace(/ [AP]M$/, ''); }
+  function lkWho(r, cols) { return r.by || (cols.length > 1 ? 'Both' : (cols[0] || '')); }
+  function lkPanel(r, tz, cols) {
+    var when = clockTime(r.done_at, tz), who = lkWho(r, cols), items = r.items || [];
+    var done = items.filter(function (i) { return i.done; }).length, all = items.length;
+    var rows = items.map(function (i) {
+      return '<li' + (i.done ? '' : ' class="no"') + '><b>' + (i.done ? LK.icons.check : '') + esc(i.label) + '</b>' + (i.method ? '<span>' + esc(i.method) + '</span>' : '') + '</li>';
+    }).join('');
+    return '<div class="more"><div class="sh"><b>' + esc(r.room) + '</b><span>' + esc([who, when].filter(Boolean).join(' · ')) + '</span></div>' +
+      cpStamp(who, when) + '<p class="cnt">' + (done === all ? all + ' item' + (all === 1 ? '' : 's') + ', all done' : done + ' of ' + all + ' done') + '</p><ul>' + rows + '</ul>' +
+      '<a class="x">Close</a></div>';
+  }
+  function lkRoom(r, tz, cols) {
+    return '<details class="rd mt"><summary><b>' + esc(r.room) + '</b><span>' + esc(clockTime(r.done_at, tz)) + '</span></summary>' + lkPanel(r, tz, cols) + '</details>';
+  }
+  function lkExtra(r, tz, cols) {
+    return '<details class="rd xt blue s7"><summary><b>' + esc(r.room) + '</b><small class="tp s7">Tap to see &rsaquo;</small></summary>' + lkPanel(r, tz, cols) + '</details>';
+  }
+  // Before and after: one tab per area (kitchens together, bathrooms together; the lock's CSS has four tabs), a slider per pair.
+  function lkPhotos(d) {
+    var pairs = ((d.page2 && d.page2.photo_pairs) || []).filter(function (p) { return p.before && p.after; });
+    if (!pairs.length) return '';
+    var tabs = [], by = {};
+    pairs.forEach(function (p) {
+      var k = /bath/i.test(p.room) ? 'Bathroom' : /kitchen/i.test(p.room) ? 'Kitchen' : String(p.room || 'Photos');
+      if (!by[k]) { if (tabs.length >= 4) return; by[k] = []; tabs.push(k); }
+      by[k].push(p);
+    });
+    var url = function (x) { return 'background-image:url(&quot;' + esc(x.url) + '&quot;)'; };
+    var heads = tabs.map(function (k, i) { return '<input type="radio" name="pvt" id="pvt' + i + '"' + (i ? '' : ' checked') + '><label for="pvt' + i + '">' + esc(k) + '</label>'; }).join('');
+    var panes = tabs.map(function (k, i) {
+      return '<div class="pvpane p' + i + '">' + by[k].map(function (p) {
+        return '<div class="pvsl"><div class="pvsw" style="' + url(p.after) + '"><div class="pvsb" style="' + url(p.before) + '"></div><i class="pvbar"></i><em class="b">Before</em><em class="a">After</em></div>' +
+          '<input type="range" min="0" max="100" value="50" aria-label="Slide to compare"><p class="pvc"><b>' + esc(p.room) + (p.shot ? ' &middot; ' + esc(String(p.shot).toLowerCase()) : '') + '</b></p></div>';
+      }).join('') + '</div>';
+    }).join('');
+    return '<hr class="bl"><h2 class="c">Before and after</h2><div class="pvtabs rt">' + heads + '<div class="pvpanes">' + panes + '</div></div><p class="pvhint">Slide to compare</p>';
+  }
+  function lkNext(d, c) {
+    var nv = c.next_visit, paid = c.paid_cents > 0;
+    if (!nv && !paid) return '';
+    var dt = new Date((nv ? nv.date : d.job.scheduled_date) + 'T12:00:00Z');
+    var hm = nv && nv.start_time ? (function (t) { var p = String(t).split(':').map(Number), h = p[0] % 12 || 12; return h + ':' + ('0' + (p[1] || 0)).slice(-2) + (p[0] < 12 ? ' AM' : ' PM'); })(nv.start_time) : '';
+    var mt = nv ? '<b>' + esc(dt.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' })) + '</b><span>Next visit' + (hm ? ' &middot; ' + esc(hm) : '') + '</span>'
+      : '<b>Thank you</b><span>This visit</span>';
+    return '<div class="o-m o-wide"><i class="o-ai o-cal o-lg"><small>' + esc(dt.toLocaleDateString('en-US', { month: 'short', timeZone: 'UTC' }).toUpperCase()) + '</small><b>' + dt.getUTCDate() + '</b></i>' +
+      '<div class="o-mt">' + mt + '</div>' + (paid ? '<em class="o-tag">Paid</em>' : '') + '</div>';
+  }
+  // "Cleaned your kitchen, living room, master bed and side room." Two or more bathrooms read "bathrooms", as in the lock.
+  function lkCleaned(first, c) {
+    var g = c.rooms || { left: [], right: [] };
+    var names = g.left.concat(g.right).filter(function (r) { return r && r.by && first && r.by.toLowerCase() === String(first).toLowerCase(); }).map(function (r) { return r.room; });
+    var baths = names.filter(function (n) { return /bath/i.test(n); });
+    if (baths.length > 1) { var at = names.indexOf(baths[0]); names = names.filter(function (n) { return !/bath/i.test(n); }); names.splice(at, 0, 'bathrooms'); }
+    names = names.map(function (n) { return n === 'bathrooms' ? n : n.charAt(0).toLowerCase() + n.slice(1); });
+    if (!names.length) return '';
+    return 'Cleaned your ' + (names.length > 1 ? names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1] : names[0]) + '.';
+  }
+  function lkInitials(name) { return String(name || '').split(/\s+/).filter(Boolean).slice(0, 2).map(function (w) { return w.charAt(0); }).join('').toUpperCase(); }
+  function lockedHtml(d) {
+    var c = d.page2.compact, p = d.page2, tz = d.org && d.org.timezone, I = LK.icons;
+    var w = p.wiring || { glow: 'google', slots: [], team: [] }, team = w.team || [];
+    var swap = !!(w.slots && w.slots[0] && w.slots[0].key === 'gift_swap');
+    var cols = (c.rooms && c.rooms.columns) || [];
+    var g = c.rooms || { left: [], right: [] };
+    var when = d.job.scheduled_date ? new Date(d.job.scheduled_date + 'T12:00:00Z').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' }) : '';
+    var hd = c.headline || { line: 'All done!', size: 'big' };
+    var link = function (go) { return esc(TILES_FN + '?go=' + go + '&t=' + token); };
+    var act = function (k) { return w.glow === k ? ' zt-act' : ''; };
+    var stars = [-52, -26, 0, 26, 52].map(function (x, i) { return '<i class="zt-star" aria-hidden="true" style="--x:' + x + 'px;--y:' + [-34, -42, -50, -42, -34][i] + 'px;animation-delay:' + (i * 0.12).toFixed(2) + 's"></i>'; }).join('');
+    var refer = '<a class="o-m o-sq zt-refer' + act('refer') + '" data-need="refer" data-lk="rfOpen"><i class="o-ai o-ref o-lg">' + I.refer + '</i><b class="zt-h">Want $33 off?</b></a>';
+    var nextdoor = '<a class="o-m o-sq" href="' + link('nextdoor') + '" target="_blank" rel="noopener"><i class="o-ai o-nd o-lg">' + I.nextdoor + '</i><span>Nextdoor</span></a>';
+    var feedback = '<a class="o-m o-sq" data-lk="fbOpen"><i class="o-ai o-bub o-lg">' + I.bubble + '</i><span>Feedback</span></a>';
+    var tiles = swap
+      ? refer + nextdoor + '<a class="o-m o-sq' + act('gift') + '" data-need="gift" data-lk="toGift"><i class="o-ai o-gift o-lg">' + I.gift + '</i><span>Gift a free cleaning to a friend</span></a>' + feedback
+      : '<a class="o-m o-sq' + act('google') + '" data-need="google" href="' + link('review') + '" target="_blank" rel="noopener"><i class="o-ai o-g o-lg">' + I.google + '</i><span>Google review</span>' + stars + '</a>' + nextdoor + refer + feedback;
+    var gave = p.gift_registered;
+    var gift = '<div class="o-mcard o-gc' + (w.glow === 'gift' ? ' zt-act' : '') + '" id="gift"><i class="o-ai o-gift o-lg">' + I.gift + '</i><b>Gift a cleaning to a friend?</b>' +
+      '<details class="zt-info"><summary>Register a friend for <strong>Buy Six, Gift One</strong><i>i</i></summary><p>After your 6th cleaning, you get one free cleaning to gift to a friend. Register them now and we&#8217;ll save it for them.</p></details>' +
+      '<div class="o-mf"><label><span>Name</span><input id="gfN" placeholder="Friend&#8217;s name" maxlength="80" autocomplete="off"></label><label><span>Phone</span><input id="gfP" placeholder="(612) 555-0123" inputmode="tel" autocomplete="off"></label></div>' +
+      '<a class="o-mbtn" id="gfGo">Register my friend</a><p class="lk-msg" id="gfMsg"' + (gave ? '>Saved: your free clean is set aside for ' + esc(gave.friend_name) + '.' : ' hidden>') + '</p>' +
+      '<div class="zt-man" aria-hidden="true">' + I.man + '<div class="zt-say">Hey, I want a free cleaning!</div></div></div>';
+    var sr = '<div class="o-mcard zt-sr" id="sr"><i class="o-ai o-ref o-lg zt-wand">' + I.wand + '</i><b>Do you have any special requests for next time?</b>' +
+      '<div class="zt-s1"><textarea id="srText" maxlength="300" placeholder="Here&#8217;s what I dream of for next time..."></textarea><a class="o-mbtn" id="srGo">Yes, add it</a></div>' +
+      '<div class="zt-s3"><p id="srDone"></p><a class="zt-link" id="srUp" href="https://twohourmaids.com/book?plan=checklist" target="_blank" rel="noopener">See the Checklist Clean</a></div></div>';
+    var mem = team.map(function (t, i) {
+      var av = t.photo_url ? '<i class="zt-av" style="background:url(&quot;' + esc(t.photo_url) + '&quot;) center/cover;color:transparent">' + esc(lkInitials(t.name)) + '</i>' : '<i class="zt-av">' + esc(lkInitials(t.name)) + '</i>';
+      var line = lkCleaned(t.first, c);
+      return '<div class="zt-mem">' + av + '<div class="zt-mi"><b>' + esc(t.name) + '</b>' + (line ? '<small>' + esc(line) + '</small>' : '') +
+        '<a class="zt-nb" data-lk="pfOpen" data-i="' + i + '">Get to know ' + esc(t.first || t.name) + '</a></div></div>';
+    }).join('');
+    var teamCard = team.length ? '<div class="o-mcard zt-team"><b class="zt-tt">Get to know your team</b><span>The cleaners who came today.</span>' + mem + '<p class="zt-ph">Photos come from each cleaner&#8217;s onboarding.</p></div>' : '';
+    var at = c.attention || [];
+    var worth = at.length ? '<hr class="bl"><h2 class="c">Worth a look</h2><div class="alist">' + at.map(function (a) { return '<div class="al"><b>' + esc(a.text) + '</b><span>' + esc(a.room || '') + '</span></div>'; }).join('') + '</div>' : '';
+    var rooms = '';
+    if (g.left.length || g.right.length) {
+      rooms = '<h2 class="c">Here&#8217;s everything we cleaned:</h2><div class="mw v5 chk c52 std"><div class="mh2"><span>' + esc(cols[0] || '') + '</span><i></i><span>' + esc(cols[1] || '') + '</span></div><hr class="bl nm">' +
+        '<div class="mg"><div class="L">' + g.left.filter(Boolean).map(function (r) { return lkRoom(r, tz, cols); }).join('') + '</div><i class="spine"></i>' +
+        '<div class="R">' + g.right.filter(Boolean).map(function (r) { return lkRoom(r, tz, cols); }).join('') + '</div></div></div>';
+    }
+    var ex = [c.detailing, c.special].concat(c.floors || []).filter(Boolean);
+    var extras = ex.length ? '<hr class="bl"><h2 class="c">Extra detailing</h2><div class="xg blue">' + ex.map(function (r) { return lkExtra(r, tz, cols); }).join('') + '</div>' : '';
+    var chips = team.map(function (t) { return '<a data-ids="' + esc(t.id) + '">' + esc(t.first || t.name) + '</a>'; }).join('') +
+      (team.length > 1 ? '<a class="on" data-ids="' + esc(team.map(function (t) { return t.id; }).join(',')) + '">Both</a>' : '');
+    var rfRow = '<div class="o-mf zt-fr"><label><span>Name</span><input class="zt-n" placeholder="Friend&#8217;s name" maxlength="80" autocomplete="off"></label><label><span>Phone</span><input class="zt-p" placeholder="(612) 555-0123" inputmode="tel" autocomplete="off"></label></div>';
+    var pops = '<div class="zr-fl f1"><a class="zr-x" data-lk="zrHide">&times;</a><i class="zr-g">' + I.googleSmall + '</i><b>Would you leave us a Google review for a $10 credit off this cleaning?</b><span>It takes 30 seconds and helps neighbors find us.</span><a class="zr-go" href="' + link('review') + '" target="_blank" rel="noopener">Leave a review</a></div>' +
+      '<div class="zt-dim" id="rfDim"></div>' +
+      '<div class="zt-pop" id="rfPop"><i class="o-ai o-ref o-lg">' + I.refer + '</i><b>Want $33 off?</b><span>Refer a friend. $33 off for you and them.</span>' +
+      ('contacts' in navigator && 'select' in navigator.contacts ? '<a class="zt-ct" data-lk="rfContacts">' + I.contacts + 'Choose from my contacts</a>' : '') +
+      '<div id="rfRows">' + rfRow + '</div><a class="zt-add" data-lk="rfAdd">+ Add another friend</a><div class="zt-prev"><small>We&#8217;ll text each friend:</small><p id="rfMsg"></p></div>' +
+      '<a class="o-mbtn" id="rfGo">Send my $33 gifts</a><p class="lk-msg" id="rfErr" hidden></p><p class="zt-ok" id="rfOk">Thanks! You&#8217;ll get $33 off for every friend who books.</p><a class="zt-cl" data-lk="close">Close</a></div>' +
+      '<div class="zt-pop" id="fbPop"><b class="zt-pt2">How can we do better?</b>' + (chips ? '<span class="zt-sub">Who is this about?</span><div class="zt-chips">' + chips + '</div>' : '') +
+      '<textarea id="fbX" class="zt-ta2" maxlength="2000" placeholder="Tell us what we missed or could do better"></textarea><a class="o-mbtn" id="fbGo">Send feedback</a><p class="lk-msg" id="fbErr" hidden></p>' +
+      '<p class="zt-ok" id="fbOk">Thank you. A manager will read this before your next visit.</p><a class="zt-cl" data-lk="close">Close</a></div>' +
+      '<div class="zt-pop zt-pf" id="pfPop"><a class="zt-x" data-lk="close" aria-label="Close">&times;</a><i class="zt-av big" id="pfAv"></i><b id="pfN"></b><span id="pfS"></span>' +
+      '<div class="zt-stats"><div><b id="pfC"></b><small>cleans done</small></div><div><b id="pfR"></b><small>average rating</small></div></div><p id="pfB" class="zt-bio"></p>' +
+      '<div class="zt-fact" id="pfFw"><small>Fun fact</small><p id="pfF"></p></div><div class="zt-fact" id="pfLw"><small>Likes to</small><p id="pfL"></p></div></div>' +
+      '<div class="zt-pop" id="tmPop"><b id="tmT">Leave a note for next time</b><textarea id="tmX" class="zt-ta2" maxlength="1000" placeholder="Thank you for... / Next time could you..."></textarea><a class="o-mbtn" id="tmGo">Send</a>' +
+      '<p class="lk-msg" id="tmErr" hidden></p><p class="zt-ok" id="tmOk">Sent to your team through our app. They will see it before your next visit.</p><a class="zt-cl" data-lk="close">Close</a></div>';
+    return '<style>' + LK.css + LK_EXTRA + '</style><div class="lkr"><div class="wrap">' +
+      '<header class="top"><img class="wm" src="report-wordmark.png" alt="' + esc(d.org.name) + '"><span>' + (c.report_no ? 'Report ' + esc(c.report_no) : '') + '</span></header>' +
+      '<section class="hero1 ctr"><h1 class="hl ' + esc(hd.size || 'big') + '">' + esc(hd.line) + '</h1><p>' + esc([when, c.street].filter(Boolean).join(' · ')) + '</p></section>' +
+      '<div class="sum blocks"><div><b>' + esc(lkHm(c.arrived_at, tz) || '-') + '</b><span>Arrived</span></div><div><b>' + esc(d.tasks ? d.tasks.completed + '/' + d.tasks.total : '-') + '</b><span>Items done</span></div>' +
+      (c.locked_at ? '<div><b>' + esc(lkHm(c.locked_at, tz)) + '</b><span>Door locked</span></div>' : '<div><b>' + esc(lkHm(c.finished_at, tz) || '-') + '</b><span>Finished</span></div>') + '</div>' +
+      '<main>' + rooms + extras + lkPhotos(d) +
+      '<section class="o-mac"><div class="o-cc">' + lkNext(d, c) + tiles + '</div>' + gift + sr + teamCard + '</section>' +
+      '<section class="zt-dyk" id="didyouknow"><h2 class="c">Did you know?</h2><div class="zt-f"><b>Every night</b><span>All of our equipment is sanitized every night.</span></div>' +
+      '<div class="zt-f"><b>Every morning</b><span>We start every day with a fresh, clean vacuum.</span></div><div class="zt-f"><b>Every cleaner</b><span>Trained in our own training system, answering about 1,000 questions before cleaning a home.</span></div></section>' +
+      worth + '<div class="zt-end"><a class="o-mbtn zt-leave" data-lk="tmOpen">Leave a note to the staff for next time</a><small>It reaches your team in our app before your next visit.</small></div>' +
+      '</main></div>' + pops + '</div>';
+  }
+  function wireLocked(host, d) {
+    var sr = host.shadowRoot, lkr = sr.querySelector('.lkr'), $ = function (id) { return sr.getElementById(id); };
+    var c = d.page2.compact, w = d.page2.wiring || {}, team = w.team || [];
+    var reduce = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+    var swap = !!(w.slots && w.slots[0] && w.slots[0].key === 'gift_swap');
+    // Room and extra panels: one open at a time; Close, a tap on the shade or Escape closes it.
+    var panels = [].slice.call(sr.querySelectorAll('details.rd'));
+    function closePanels() { panels.forEach(function (x) { x.open = false; }); }
+    panels.forEach(function (x) {
+      x.addEventListener('toggle', function () { if (x.open) panels.forEach(function (o) { if (o !== x) o.open = false; }); });
+      x.querySelector('.x').addEventListener('click', function () { x.open = false; });
+    });
+    lkr.addEventListener('click', function (e) { if (e.target === lkr) closePanels(); });
+    document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { closePanels(); closePop(); } });
+    [].slice.call(sr.querySelectorAll('.pvsl input[type=range]')).forEach(function (r) {
+      r.addEventListener('input', function () { r.previousElementSibling.style.setProperty('--x', r.value + '%'); });
+    });
+    // Pop-ups: the lock's state classes sit on the report's root.
+    var POPS = ['rf-on', 'rf-sent', 'fb-on', 'fb-sent', 'pf-on', 'tm-on', 'tm-sent'];
+    function closePop() { POPS.forEach(function (k) { lkr.classList.remove(k); }); }
+    function openPop(k, ev) { closePop(); lkr.classList.add(k); if (ev) logTap(ev); }
+    $('rfDim').addEventListener('click', closePop);
+    function msg(el, text, bad) { el.hidden = !text; el.textContent = text || ''; el.classList.toggle('err', !!bad); }
+    function first(n) { return String(n || '').trim().split(/\s+/)[0] || ''; }
+    function rfPrev() {
+      var n = (sr.querySelector('#rfRows .zt-n') || {}).value || 'Sam';
+      $('rfMsg').textContent = 'Hi ' + first(n) + '! ' + (first(c.first_name) || 'Your friend') + ' sent you $33 off your first cleaning with Two Hour Maids. Want to grab it? twohourmaids.com/r/' + (c.report_no || '');
+    }
+    function rfAdd(name, tel) {
+      var box = $('rfRows'), row = [].slice.call(box.querySelectorAll('.zt-fr')).filter(function (r) { return !r.querySelector('.zt-n').value; })[0];
+      if (!row || name === undefined) { box.insertAdjacentHTML('beforeend', box.firstElementChild.outerHTML); row = box.lastElementChild; row.querySelectorAll('input').forEach(function (i) { i.value = ''; }); }
+      if (name !== undefined) { row.querySelector('.zt-n').value = name; row.querySelector('.zt-p').value = tel || ''; }
+      rfPrev();
+    }
+    $('rfRows').addEventListener('input', rfPrev);
+    var people = function (k) { return team[Number(k)]; };
+    var ACT = {
+      rfOpen: function () { openPop('rf-on', 'tap_refer'); rfPrev(); },
+      fbOpen: function () { openPop('fb-on', 'tap_feedback'); },
+      tmOpen: function () { openPop('tm-on'); },
+      close: closePop,
+      rfAdd: function () { rfAdd(); },
+      rfContacts: function () {
+        navigator.contacts.select(['name', 'tel'], { multiple: true }).then(function (list) {
+          (list || []).forEach(function (x) { rfAdd((x.name || [''])[0], (x.tel || [''])[0]); });
+        }).catch(function () {});
+      },
+      toGift: function () { $('gift').scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'center' }); logTap('tap_gift'); },
+      zrHide: function () { sr.querySelector('.zr-fl').classList.remove('on'); tilesPost({ action: 'google_dismiss' }).catch(function () {}); },
+      pfOpen: function (el) {
+        var t = people(el.getAttribute('data-i')); if (!t) return;
+        $('pfAv').textContent = lkInitials(t.name);
+        if (t.photo_url) $('pfAv').setAttribute('style', 'background:url("' + String(t.photo_url).replace(/"/g, '%22') + '") center/cover;color:transparent');
+        $('pfN').textContent = t.name;
+        $('pfS').textContent = t.since ? 'With Two Hour Maids since ' + String(t.since).slice(0, 4) : '';
+        $('pfC').textContent = t.cleans || 0;
+        $('pfR').textContent = t.rating ? Number(t.rating).toFixed(1) + ' ★' : 'New';
+        $('pfB').textContent = t.bio || '';
+        $('pfF').textContent = t.fun_fact || ''; $('pfFw').hidden = !t.fun_fact;
+        $('pfL').textContent = t.likes || ''; $('pfLw').hidden = !t.likes;
+        openPop('pf-on');
+      }
+    };
+    sr.addEventListener('click', function (e) {
+      var el = e.target.closest && e.target.closest('[data-lk]');
+      if (el && ACT[el.getAttribute('data-lk')]) { e.preventDefault(); ACT[el.getAttribute('data-lk')](el); }
+    });
+    // Save buttons: each goes through report-tiles, as before. Nothing is texted from this page.
+    function saving(btn, on, label) { btn.style.pointerEvents = on ? 'none' : ''; btn.style.opacity = on ? '.6' : ''; if (label) btn.textContent = label; }
+    $('rfGo').addEventListener('click', function () {
+      var b = this, friends = [].slice.call(sr.querySelectorAll('#rfRows .zt-fr')).map(function (r) { return { name: r.querySelector('.zt-n').value.trim(), phone: r.querySelector('.zt-p').value.trim() }; })
+        .filter(function (f) { return f.name || f.phone; });
+      if (!friends.length) return msg($('rfErr'), 'Please add a friend’s name and phone.', true);
+      msg($('rfErr'), ''); saving(b, true, 'Saving...');
+      tilesPost({ action: 'refer_friends', friends: friends }).then(function (r) {
+        saving(b, false, 'Send my $33 gifts');
+        if (!r.ok) return msg($('rfErr'), 'Please check the names and phone numbers.', true);
+        lkr.classList.add('rf-sent');
+      }).catch(function () { saving(b, false, 'Send my $33 gifts'); msg($('rfErr'), 'That did not save. Please try again.', true); });
+    });
+    [].slice.call(sr.querySelectorAll('.zt-chips a')).forEach(function (a, _, all) {
+      a.addEventListener('click', function () { all.forEach(function (x) { x.classList.toggle('on', x === a); }); });
+    });
+    $('fbGo').addEventListener('click', function () {
+      var b = this, t = $('fbX').value.trim();
+      if (t.length < 2) return msg($('fbErr'), 'Please write a few words.', true);
+      var pick = sr.querySelector('.zt-chips a.on') || sr.querySelector('.zt-chips a');
+      var about = pick ? String(pick.getAttribute('data-ids') || '').split(',').filter(Boolean) : [];
+      msg($('fbErr'), ''); saving(b, true, 'Sending...');
+      tilesPost({ action: 'feedback', body: t, about: about }).then(function (r) {
+        saving(b, false, 'Send feedback');
+        if (!r.ok) throw new Error('x');
+        lkr.classList.add('fb-sent');
+      }).catch(function () { saving(b, false, 'Send feedback'); msg($('fbErr'), 'That did not send. Please try again.', true); });
+    });
+    $('tmGo').addEventListener('click', function () {
+      var b = this, t = $('tmX').value.trim();
+      if (t.length < 2) return msg($('tmErr'), 'Please write a few words.', true);
+      msg($('tmErr'), ''); saving(b, true, 'Sending...');
+      tilesPost({ action: 'team_note', body: t }).then(function (r) {
+        saving(b, false, 'Send');
+        if (!r.ok) return msg($('tmErr'), r.error === 'no_next_visit' ? 'Your next visit is not booked yet, so we could not send it.' : 'That did not send. Please try again.', true);
+        lkr.classList.add('tm-sent');
+      }).catch(function () { saving(b, false, 'Send'); msg($('tmErr'), 'That did not send. Please try again.', true); });
+    });
+    $('srGo').addEventListener('click', function () {
+      var b = this, t = $('srText').value.trim(), box = $('sr');
+      if (t.length < 2) { $('srText').focus(); return; }
+      saving(b, true, 'Saving...');
+      tilesPost({ action: 'special_request', text: t }).then(function (r) {
+        saving(b, false, 'Yes, add it');
+        box.className = 'o-mcard zt-sr st3' + (r.kind === 'checklist' ? ' big' : '');
+        $('srDone').textContent = r.ok ? r.reply : r.error === 'no_next_visit' ? 'Your next visit is not booked yet, so we could not add it.' : 'That did not save. Please try again.';
+      }).catch(function () { saving(b, false, 'Yes, add it'); box.className = 'o-mcard zt-sr st3'; $('srDone').textContent = 'That did not save. Please try again.'; });
+    });
+    // Buy Six, Gift One: confetti once a name is typed (front end only), then the friend is saved on our server. We never text them.
+    function burst() {
+      var gc = $('gift'); if (!gc || reduce) return;
+      var ic = gc.querySelector('.o-ai'), a = ic.getBoundingClientRect(), bb = gc.getBoundingClientRect(), C = ['#0047ab', '#ffe600', '#5b8bd6'];
+      ic.classList.remove('pop'); void ic.offsetWidth; ic.classList.add('pop');
+      for (var i = 0; i < 14; i++) {
+        var e = document.createElement('i'), t = i / 14 * Math.PI * 2;
+        e.className = 'zt-cf'; e.style.background = C[i % 3]; e.style.left = (a.left - bb.left + a.width / 2) + 'px'; e.style.top = (a.top - bb.top + a.height / 2) + 'px';
+        e.style.setProperty('--x', Math.cos(t) * 110 + 'px'); e.style.setProperty('--y', Math.sin(t) * 80 - 30 + 'px'); e.style.setProperty('--r', i * 50 + 'deg');
+        gc.appendChild(e); (function (x) { setTimeout(function () { x.remove(); }, 1200); })(e);
+      }
+    }
+    $('gfN').addEventListener('change', function () { if (this.value.trim()) burst(); });
+    $('gfGo').addEventListener('click', function () {
+      var b = this, name = $('gfN').value.trim(), phone = $('gfP').value.trim();
+      if (!name) return msg($('gfMsg'), 'Please add your friend’s name.', true);
+      if (phone.replace(/\D/g, '').length < 10) return msg($('gfMsg'), 'Please add your friend’s phone number.', true);
+      saving(b, true, 'Saving...'); logTap('tap_gift');
+      tilesPost({ action: 'gift', friend_name: name, friend_phone: phone }).then(function (r) {
+        saving(b, false, 'Register my friend');
+        if (!r.ok) return msg($('gfMsg'), r.error === 'bad_phone' ? 'That phone number does not look right.' : 'That did not save. Please try again.', true);
+        msg($('gfMsg'), 'Saved: your free clean is set aside for ' + (r.friend_name || name) + '.'); $('gfN').value = ''; $('gfP').value = ''; burst();
+      }).catch(function () { saving(b, false, 'Register my friend'); msg($('gfMsg'), 'That did not save. Please try again.', true); });
+    });
+    // The header numbers count up once (the lock's ztCount).
+    (function () {
+      var bs = [].slice.call(sr.querySelectorAll('.sum.blocks b')); if (!bs.length || reduce) return;
+      var P = bs.map(function (b) { var t = b.textContent; if (t.indexOf('/') > 0) { var s = t.split('/'); return { f: 1, v: +s[0], d: s[1] }; } var m = t.match(/(\d+):(\d+)/); return m ? { v: +m[1] * 60 + +m[2] } : null; });
+      var t0 = performance.now();
+      (function step(now) {
+        var k = Math.min(1, (now - t0) / 1400), e = 1 - Math.pow(1 - k, 3);
+        bs.forEach(function (b, i) { var q = P[i]; if (!q) return; if (q.f) b.textContent = Math.round(q.v * e) + '/' + q.d; else { var m = Math.round(q.v * e); b.textContent = Math.floor(m / 60) + ':' + ('0' + m % 60).slice(-2); } });
+        if (k < 1) requestAnimationFrame(step);
+      })(t0);
+    })();
+    // The small Google reminder (spec flow 3): once, only after 25 s on the report and a scroll back up, only while no review is in.
+    if (!swap) {
+      var t0 = Date.now(), last = window.scrollY, fl = sr.querySelector('.zr-fl');
+      var onS = function () { var y = window.scrollY; if (Date.now() - t0 >= 25000 && y < last - 30) { fl.classList.add('on'); window.removeEventListener('scroll', onS); } last = y; };
+      window.addEventListener('scroll', onS, { passive: true });
+    }
+  }
+  function lockFonts() {
+    if (!LK || !LK.fonts || document.getElementById('lkfonts')) return;
+    var l = document.createElement('link'); l.id = 'lkfonts'; l.rel = 'stylesheet'; l.href = LK.fonts; document.head.appendChild(l);
+  }
+
   function page2Block(d, photos, videos) {
     return '<div class="p2" id="page2">' + (contactSheet(d) || photos) + videos + card('<h2>Thank you for choosing us</h2>' + p2Tiles(d)) + '</div>';
   }
@@ -1529,6 +1889,17 @@
       var moreHtml = requestsCard + extrasCard + card(list) + homeDetailBlock(d) + hg(kudosBlock(d)) + tipBlock(d) + hg(surveyBlock(d)) + hg(missedBlock(d)) + hg(issueBlock(d)) +
         feedbackBlock(d) + ideasBlock(d) + videos + pdf +
         (d.portal_token ? card('<h2>Your account</h2><p>Your records, photos, invoices and a direct line to us, all in one place that stays yours.</p><a class="btn" href="account.html?t=' + esc(d.portal_token) + '">Open your account</a>') : '');
+      // Jack's LOCKED phone report (2026-12-03, 9:41 PM) when its look file loaded; the approved compact page stays as the fallback.
+      if (lkOk()) {
+        lockFonts();
+        root.innerHTML = '<div id="lkhost"></div><div class="cp"><main><details class="morev"><summary>More from this visit</summary>' + moreHtml + '</details></main></div>';
+        var host = document.getElementById('lkhost');
+        host.attachShadow({ mode: 'open' }).innerHTML = lockedHtml(d);
+        document.title = d.org.name + ' — your clean report';
+        groupHowItWent(); wireRotation(d); wireMissed(d); wireIssue(d); wireFeedback(d); wireSurvey(); wireKudos(d); wireLocked(host, d);
+        document.getElementById('pdf').addEventListener('click', function () { buildPdf(d, this); });
+        return;
+      }
       root.innerHTML = compactHtml(d, moreHtml);
       document.title = d.org.name + ' — your clean report';
       groupHowItWent(); wireRotation(d); wirePage2(d); wireReferral(d); wireMissed(d); wireIssue(d); wireFeedback(d); wireSurvey(); wireKudos(d); wireCompact(); wireNextTime();
