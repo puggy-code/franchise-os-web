@@ -102,7 +102,7 @@
     NOCARD = d.customers || [];
     $("nocard").innerHTML = NOCARD.length ? '<div class="note">' + NOCARD.length + " of " + esc(d.with_visits) + " customers with upcoming visits</div>" + NOCARD.map(function (c, i) {
       return '<div class="nc"><div class="row"><div><b>' + esc(c.name) + '</b> <span class="note">' + esc([phone(c.phone), c.email].filter(Boolean).join(" · ")) + "</span></div>" +
-        '<div class="note">Next visit ' + esc(day(c.next_visit)) + (c.visits > 1 ? " · " + c.visits + " booked" : "") + "</div></div>" +
+        '<div class="note">Next visit ' + esc(day(c.next_visit)) + (c.visits > 1 ? " · " + c.visits + " booked" : "") + (c.asked_at ? " · <b>Link texted " + esc(day(String(c.asked_at).slice(0, 10))) + "</b>" : "") + "</div></div>" +
         (c.text ? "<pre>" + esc(c.text) + '</pre><button data-copy="' + i + '">Copy text</button>' : '<div class="note">No link for this customer yet.</div>') + "</div>";
     }).join("") : '<span class="ok">Everyone with a visit coming up has a card saved.</span>';
   }
