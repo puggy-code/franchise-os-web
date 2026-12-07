@@ -72,6 +72,14 @@
   var FN = "https://isbhlmihbibdnajvicrj.supabase.co/functions/v1/staff-onboarding";
   var ORG = (new URLSearchParams(location.search).get("org") || "two-hour-maids").toLowerCase();
   var LS = "psob_" + ORG, LSL = "psob_lang";
+  // A link a manager made in Admin (2900): ?t=<token> opens this person's own form, no setup key. The token is kept like a resumed draft
+  // and taken out of the address bar at once (so it is not left in history or a screenshot).
+  var URL_T = new URLSearchParams(location.search).get("t");
+  if (URL_T && !/^[A-Za-z0-9_-]{40,60}$/.test(URL_T)) URL_T = null;
+  if (URL_T) {
+    try { localStorage.setItem(LS, URL_T); } catch (e) { /* private window */ }
+    try { var cleanUrl = new URL(location.href); cleanUrl.searchParams.delete("t"); history.replaceState(null, "", cleanUrl.toString()); } catch (e) { /* old browser */ }
+  }
   var app = document.getElementById("app");
   var cfg = null, token = null, step = 0, d = blank(), hasShot = false, hasIntro = false, files = [], errors = {}, crop = null, doneInfo = null, startErr = "";
   var content = null, contentLoading = false, vidBusy = false, vidMsg = "", live = null, recorder = null, recSecs = 0, recTimer = null, bankSaved = null, bankMsg = "", busy = false;
@@ -98,6 +106,8 @@
       vid_saved: "Video saved", vid_again: "Record again", vid_remove: "Remove my video", vid_up: "Uploading your video… this can take a minute.", vid_long: "That video is over 90 seconds. Please use a shorter one.", vid_big: "That video is too big (40 MB at most). Record it here instead, or use a shorter clip.",
       vid_type: "That file is not a video we can use.", vid_fail: "The video did not upload. Please try again.", cam_denied: "We could not use the camera. Check that this page may use it, or choose a video instead.", vid_later: "You can also add your intro later in the app (Me > My intro).",
       facts_h: "Fun facts", facts_p: "Three short ones. They show on your meet-your-team card.", fact_music: "Favorite music", fact_hobby: "A hobby you love", fact_secret: "Something people do not know about you",
+      about_h: "About you, for customers", about_p: "Customers see this on their cleaning report, next to your photo. Keep it short and friendly.",
+      bio: "A sentence or two about you", bio_hint: "For example: I love making a kitchen sparkle.", likes: "What do you like to do outside of work?", likes_hint: "For example: hike with my dog and bake bread",
       intro_consent_default: "I agree that my intro video and fun facts may be shown to customers and property managers.",
       sizes_h: "Uniform sizes", sizes_p: "The company gives you 2 shirts and a pair of house Crocs. Tell us your sizes so they are ready.", shirt: "T-shirt size", shoe: "Shoe size", shoe_hint: "For example 8, 8.5 or W9", sizes_later: "You can also add these later in the app (Me > My sizes).",
       prep_h: "Type your information, we fill in the forms", prep_p: "We fill in the official W-4 for you, right up to the signature. A manager prints it and you sign it by hand. Your Social Security number is used only to fill in the form: it is not saved anywhere except inside the encrypted form.", prep_name1: "First name", prep_name2: "Last name", prep_state: "State (2 letters)", ssn: "Social Security number", filing: "Filing status (W-4, step 1)", f_single: "Single or married filing separately", f_married: "Married filing jointly", f_head: "Head of household", step2c: "Step 2(c): there are only two jobs in total (mine and my spouse's, or two of mine) and they pay about the same", kids: "Step 3: qualifying children under 17 (how many)", others: "Step 3: other dependents (how many)", other_income: "Step 4(a): other income not from jobs, per year ($)", deductions: "Step 4(b): deductions beyond the standard, per year ($)", extra: "Step 4(c): extra tax to withhold each pay period ($)", prep_btn: "Prepare my forms", prep_done: "✓ Your W-4 is ready. A manager prints it for you to sign.", prep_later: "The Minnesota W-4MN and the I-9 Section 1 will be prepared for you by your manager.", prep_lib: "Our blank forms are not loaded yet. Your manager will give you the forms.", prep_bad: "Please check your name, address and Social Security number.", prep_fail: "We could not prepare the forms. Your manager will give you the forms.", or_upload: "Or add your own signed forms:",
@@ -136,6 +146,8 @@
       vid_saved: "Video guardado", vid_again: "Grabar de nuevo", vid_remove: "Quitar mi video", vid_up: "Subiendo tu video… puede tardar un minuto.", vid_long: "Ese video dura más de 90 segundos. Usa uno más corto.", vid_big: "Ese video es muy grande (40 MB como máximo). Grábalo aquí o usa un clip más corto.",
       vid_type: "Ese archivo no es un video que podamos usar.", vid_fail: "El video no se subió. Inténtalo de nuevo.", cam_denied: "No pudimos usar la cámara. Revisa que esta página tenga permiso, o elige un video.", vid_later: "También puedes agregar tu presentación después en la app (Yo > Mi presentación).",
       facts_h: "Datos divertidos", facts_p: "Tres cortos. Se muestran en tu tarjeta de conoce a tu equipo.", fact_music: "Música favorita", fact_hobby: "Un pasatiempo que te encanta", fact_secret: "Algo que la gente no sabe de ti",
+      about_h: "Sobre ti, para los clientes", about_p: "Los clientes ven esto en su reporte de limpieza, junto a tu foto. Que sea corto y amable.",
+      bio: "Una o dos frases sobre ti", bio_hint: "Por ejemplo: Me encanta dejar una cocina brillante.", likes: "¿Qué te gusta hacer fuera del trabajo?", likes_hint: "Por ejemplo: caminar con mi perro y hornear pan",
       intro_consent_default: "Acepto que mi video de presentación y mis datos divertidos se muestren a clientes y administradores de propiedades.",
       sizes_h: "Tallas del uniforme", sizes_p: "La empresa te da 2 camisas y un par de Crocs de la casa. Dinos tus tallas para tenerlas listas.", shirt: "Talla de camiseta", shoe: "Talla de zapato", shoe_hint: "Por ejemplo 8, 8.5 o W9", sizes_later: "También puedes agregarlas después en la app (Yo > Mis tallas).",
       prep_h: "Escribe tu información y llenamos los formularios", prep_p: "Llenamos el W-4 oficial por ti, hasta la firma. Una persona de la gerencia lo imprime y tú lo firmas a mano. Tu número de Seguro Social se usa solo para llenar el formulario: no se guarda en ningún lugar excepto dentro del formulario cifrado.", prep_name1: "Nombre", prep_name2: "Apellido", prep_state: "Estado (2 letras)", ssn: "Número de Seguro Social", filing: "Estado civil para impuestos (W-4, paso 1)", f_single: "Soltero o casado que presenta por separado", f_married: "Casado que presenta en conjunto", f_head: "Jefe de familia", step2c: "Paso 2(c): hay solo dos trabajos en total (el mío y el de mi cónyuge, o dos míos) y pagan más o menos lo mismo", kids: "Paso 3: hijos calificados menores de 17 (cuántos)", others: "Paso 3: otros dependientes (cuántos)", other_income: "Paso 4(a): otros ingresos que no son de empleos, por año ($)", deductions: "Paso 4(b): deducciones además de la estándar, por año ($)", extra: "Paso 4(c): impuesto adicional a retener en cada pago ($)", prep_btn: "Preparar mis formularios", prep_done: "✓ Tu W-4 está listo. Alguien de la gerencia lo imprime para que lo firmes.", prep_later: "El W-4MN de Minnesota y la Sección 1 del I-9 te los prepara tu gerente.", prep_lib: "Nuestros formularios en blanco todavía no están cargados. Tu gerente te dará los formularios.", prep_bad: "Revisa tu nombre, dirección y número de Seguro Social.", prep_fail: "No pudimos preparar los formularios. Tu gerente te dará los formularios.", or_upload: "O agrega tus propios formularios firmados:",
@@ -164,7 +176,7 @@
 
   function blank() {
     return { full_name: "", preferred_name: "", email: "", address_line: "", city: "", zip: "", language: "en", emergency_name: "", emergency_phone: "", emergency_relation: "", has_car: null, transport_note: "", availability_note: "", weekly: {}, photo_consent: false, sop_acks: [], vault_ack: false,
-      application: { jobs: ["", "", ""], school: "", authorized: null, adult: null, lift: null, how_heard: "" }, shirt: "", shoe: "", facts: { music: "", hobby: "", secret: "" }, intro_consent: false, training_done: [], videos_done: [], bank_method: "" };
+      application: { jobs: ["", "", ""], school: "", authorized: null, adult: null, lift: null, how_heard: "" }, shirt: "", shoe: "", facts: { music: "", hobby: "", secret: "" }, bio: "", likes: "", intro_consent: false, training_done: [], videos_done: [], bank_method: "" };
   }
   function fill(data) { var b = blank(); var o = data || {}; Object.keys(b).forEach(function (k) { if (o[k] !== undefined && o[k] !== null) b[k] = o[k]; }); b.application = Object.assign(blank().application, o.application || {}); b.facts = Object.assign(blank().facts, o.facts || {}); return b; }
 
@@ -479,6 +491,10 @@
       h("ul", { class: "tips" }, [1, 2, 3, 4].map(function (i) { return h("li", { text: t("tip" + i) }); })),
       videoBox(), vidMsg ? h("p", { class: "err", role: "alert", text: vidMsg }) : null, h("p", { text: t("vid_later") }),
       h("h3", { text: t("facts_h") }), h("p", { text: t("facts_p") }), fact(t("fact_music"), "music"), fact(t("fact_hobby"), "hobby"), fact(t("fact_secret"), "secret"),
+      // The clean report's "Get to know your team" sheet (Jack, 2026-12-03): a short bio and "Likes to" (saved to staff_report_bios when they finish).
+      h("h3", { text: t("about_h") }), h("p", { text: t("about_p") }),
+      h("label", { class: "f" }, t("bio"), h("textarea", { maxlength: "400", rows: "3", value: d.bio || "", placeholder: t("bio_hint"), oninput: function (e) { d.bio = e.target.value; } })),
+      h("label", { class: "f" }, t("likes"), h("input", { type: "text", maxlength: "200", value: d.likes || "", placeholder: t("likes_hint"), autocomplete: "off", oninput: function (e) { d.likes = e.target.value; } })),
       chk(wtext(w, t("intro_consent_default")), d.intro_consent, function (v) { d.intro_consent = v; }), err("intro_consent"),
       nav(function () {
         if (hasIntro && !d.intro_consent) { errors.intro_consent = t("f_intro_consent"); return true; }
@@ -683,7 +699,11 @@
     app.replaceChildren(el);
   }
 
-  fetch(FN + "?config=1&org=" + encodeURIComponent(ORG)).then(function (r) { return r.json(); }).then(function (c) { cfg = c; render(); }).catch(function () { cfg = { open: false }; render(); });
+  fetch(FN + "?config=1&org=" + encodeURIComponent(ORG) + (URL_T ? "&t=" + encodeURIComponent(URL_T) : "")).then(function (r) { return r.json(); }).then(function (c) {
+    cfg = c;
+    if (cfg && cfg.open && URL_T) { token = URL_T; resumeNow(); return; }
+    render();
+  }).catch(function () { cfg = { open: false }; render(); });
 })();
 </script>
 </body>
