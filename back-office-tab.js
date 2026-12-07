@@ -339,6 +339,7 @@
           (owe == null ? off(r[4]) : '<div class="bo-line"><b>' + esc(money(oweTotal)) + "</b> from " + owe.length + (owe.length === 1 ? " finished visit" : " finished visits") + "</div>") +
           (!rn.ok ? off(rn) : '<div class="bo-line">' + (rn.d || []).length + ' yearly reviews in 90 days <a href="commercial-desk.html" target="_blank" rel="noopener" style="font-size:12px">desk</a></div>') +
           (!tv.ok ? "" : '<div class="bo-line">' + (tv.d || []).length + " turnovers under the price floor</div>") +
+          '<div class="bo-muted"><a href="waiting-cards.html" target="_blank" rel="noopener">Waiting cards</a> (saved cards that need a yes)</div>' +
           (ctx.canEdit ? '<div class="bo-muted"><a href="access-codes.html" target="_blank" rel="noopener">Access codes</a> (owner only)</div>' : "")) + "</div>");
       main.innerHTML = html.join("");
       var ch = main._charts;
