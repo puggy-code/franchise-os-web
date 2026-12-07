@@ -1247,10 +1247,10 @@
         (i.photos && i.photos.length ? '<div class="grid">' + i.photos.map(function (u) { return '<figure><img src="' + esc(u) + '" alt=""></figure>'; }).join('') + '</div>' : '') + '</span></li>';
     }).join('');
     var cta = TEXT_NUMBER
-      ? '<a class="btn" href="sms:' + esc(TEXT_NUMBER) + '?&body=' + encodeURIComponent('Hi! I would like to book a Four Hour Detailing.') + '">Text us to book a Four Hour Detailing</a>'
+      ? '<a class="btn" href="sms:' + esc(TEXT_NUMBER) + '?&body=' + encodeURIComponent('Hi! I would like to book a Four Hour Home Detailing.') + '">Text us to book a Four Hour Home Detailing</a>'
       : '';
     return card(
-      '<h2>Ideas from your cleaners</h2><p>While cleaning, your team noticed a few things a Four Hour Detailing could take care of' + (total ? ' (about ' + total + ' minutes in all)' : '') + '. The Four Hour Detailing runs 9:00 AM to 1:30 PM: a standard clean, a free half hour, then a detailing session.</p><ul>' + list + '</ul>' + cta
+      '<h2>Ideas from your cleaners</h2><p>While cleaning, your team noticed a few things a Four Hour Home Detailing could take care of' + (total ? ' (about ' + total + ' minutes in all)' : '') + '. The Four Hour Home Detailing runs 9:00 AM to 1:30 PM: a standard clean, a free half hour, then a detailing session.</p><ul>' + list + '</ul>' + cta
     );
   }
 
