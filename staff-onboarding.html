@@ -121,6 +121,7 @@
       videos_soon: "More videos are on their way.", training_none: "Your training will be waiting for you in the app.", training_prog: "{a} started", loading: "Loading…",
       agree_h: "Agreements", agree_p: "Read each one and tick that you agree. Each is saved with the date.", read: "I have read this and I agree",
       pin_h: "Choose your 4-digit PIN", pin_p: "You sign in to the app with your phone number and this PIN. Do not share it.", pin1: "PIN", pin2: "Type it again", pin_mismatch: "The two PINs do not match.", pin_bad: "Use 4 digits.", weak: "That PIN is too easy to guess. Pick a different one.",
+      pw_h: "Website password (optional)", pw_p: "To sign in at app.twohourmaids.com without the PIN, pick a password: something simple you will remember, at least 6 characters. You can also set it later in the app under Me.", pw1: "Password", pw2: "Type it again", pw_mismatch: "The two passwords do not match.", pw_short: "Use at least 6 characters.", pw_long: "That password is too long.", pw_phone: "Do not use your phone number as your password.",
       forms_bring: "Bring your W-4, I-9 documents and a voided check to your manager: uploads are not open yet.", finish: "Finish and create my profile", next: "Next", back: "Back", saving: "Saving…", working: "Working…",
       done_h: "Everything is set to go", done_p: "Your profile is saved with all of your information. Open the app and sign in with your phone number and the PIN you just made.",
       closed_h: "This page is not open yet", closed_p: "Please check back soon, or ask your manager.",
@@ -161,6 +162,7 @@
       videos_soon: "Vienen más videos en camino.", training_none: "Tu capacitación te estará esperando en la app.", training_prog: "{a} iniciadas", loading: "Cargando…",
       agree_h: "Acuerdos", agree_p: "Lee cada uno y marca que estás de acuerdo. Cada uno se guarda con la fecha.", read: "Lo leí y estoy de acuerdo",
       pin_h: "Elige tu PIN de 4 dígitos", pin_p: "Entras a la aplicación con tu número de teléfono y este PIN. No lo compartas.", pin1: "PIN", pin2: "Escríbelo otra vez", pin_mismatch: "Los dos PIN no coinciden.", pin_bad: "Usa 4 dígitos.", weak: "Ese PIN es muy fácil de adivinar. Elige otro.",
+      pw_h: "Contraseña para el sitio web (opcional)", pw_p: "Para entrar en app.twohourmaids.com sin el PIN, elige una contraseña: algo sencillo que recuerdes, de al menos 6 caracteres. También puedes crearla después en la aplicación, en Yo.", pw1: "Contraseña", pw2: "Escríbela otra vez", pw_mismatch: "Las dos contraseñas no coinciden.", pw_short: "Usa al menos 6 caracteres.", pw_long: "Esa contraseña es demasiado larga.", pw_phone: "No uses tu número de teléfono como contraseña.",
       forms_bring: "Lleva tu W-4, tus documentos del I-9 y un cheque anulado a tu gerente: todavía no se pueden subir aquí.", finish: "Terminar y crear mi perfil", next: "Siguiente", back: "Atrás", saving: "Guardando…", working: "Trabajando…",
       done_h: "Todo está listo", done_p: "Tu perfil quedó guardado con toda tu información. Abre la aplicación e inicia sesión con tu número de teléfono y el PIN que acabas de crear.",
       closed_h: "Esta página todavía no está abierta", closed_p: "Vuelve pronto o pregúntale a tu gerente.",
@@ -657,22 +659,33 @@
   function stepFinish() {
     var p1 = h("input", { type: "password", inputmode: "numeric", maxlength: "4", autocomplete: "new-password", class: "pin", id: "p1" });
     var p2 = h("input", { type: "password", inputmode: "numeric", maxlength: "4", autocomplete: "new-password", class: "pin", id: "p2" });
+    // Website password (staff-password, 2985, Jack 2026-12-07): optional; empty = PIN only, as before.
+    var w1 = h("input", { type: "password", autocomplete: "new-password", id: "w1" });
+    var w2 = h("input", { type: "password", autocomplete: "new-password", id: "w2" });
     var hp = h("input", { class: "hp", id: "wb", tabindex: "-1", autocomplete: "off", "aria-hidden": "true" });
     var msg = h("p", { class: "err", id: "fe", role: "alert" });
     return h("div", { class: "card" }, header(), h("h2", { text: t("pin_h") }), h("p", { text: t("pin_p") }),
       cfg.vault && cfg.vault.enabled ? null : h("div", { class: "note", text: t("forms_bring") }),
-      h("label", { class: "f" }, t("pin1"), p1), h("label", { class: "f" }, t("pin2"), p2), hp, msg,
+      h("label", { class: "f" }, t("pin1"), p1), h("label", { class: "f" }, t("pin2"), p2),
+      h("h3", { text: t("pw_h") }), h("p", { text: t("pw_p") }),
+      h("label", { class: "f" }, t("pw1"), w1), h("label", { class: "f" }, t("pw2"), w2), hp, msg,
       h("div", { class: "nav" }, h("button", { class: "ghost", onclick: function () { step--; render(); top(); }, text: t("back") }),
         h("button", { id: "fin", onclick: function () {
           msg.textContent = "";
           if (!/^\d{4}$/.test(p1.value)) { msg.textContent = t("pin_bad"); return; }
           if (p1.value !== p2.value) { msg.textContent = t("pin_mismatch"); return; }
+          var pw = w1.value;
+          if (pw || w2.value) {
+            if (pw.trim().length < 6) { msg.textContent = t("pw_short"); return; }
+            if (pw !== w2.value) { msg.textContent = t("pw_mismatch"); return; }
+          }
           var b = document.getElementById("fin"); b.disabled = true; b.textContent = t("working");
-          persist().then(function () { return post({ action: "finish", token: token, pin: p1.value, website: hp.value }); }).then(function (r) {
+          persist().then(function () { return post({ action: "finish", token: token, pin: p1.value, password: pw || undefined, website: hp.value }); }).then(function (r) {
             if (r.ok) { try { localStorage.removeItem(LS); } catch (e) { /* private window */ } doneInfo = r; step = 999; render(); top(); return; }
             b.disabled = false; b.textContent = t("finish");
             if (r.error === "weak_pin") msg.textContent = t("weak");
             else if (r.error === "pin") msg.textContent = t("pin_bad");
+            else if (r.error === "password") msg.textContent = t(r.problem === "is_phone" ? "pw_phone" : r.problem === "too_long" ? "pw_long" : "pw_short");
             else if (r.error === "exists") msg.textContent = t("e_exists");
             else if (r.error === "conflict") msg.textContent = t("e_conflict");
             else if (r.error === "incomplete") {
